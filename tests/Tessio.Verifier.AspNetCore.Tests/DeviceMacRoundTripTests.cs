@@ -188,6 +188,12 @@ public sealed class DeviceMacRoundTripTests : IDisposable
         AssertNoReaderKey(result);
     }
 
+    [Fact]
+    public void DcApi_AReaderKeyWithItsPrivatePart_IsRefused() =>
+        // A wallet keys its MAC to the reader's public key and never holds the private part, so the mock refuses one.
+        Assert.Equal("readerKey", Assert.Throws<ArgumentException>(() => _wallet.CreateDcApiMdocMacResponse(
+            DcRequest(encrypted: false), Origin, _dcKey.ExportParameters(includePrivateParameters: true))).ParamName);
+
     private static void AssertNoReaderKey(VerificationResult result)
     {
         var error = Assert.Single(result.Errors);
