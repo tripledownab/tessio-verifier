@@ -103,6 +103,11 @@ public sealed class MdocCborTests
             Convert.FromHexString("A10262C328"), RevocationListKind.StatusList, []));
 
     [Fact]
+    public void A_map_key_that_is_not_utf8_is_refused_even_by_a_lax_reader() =>
+        // {"\xC3\x28": 1}. Lax decoding would compare it as "�(" and let it through.
+        Assert.Throws<CborContentException>(() => MdocCbor.Reader(Convert.FromHexString("A162C32801")));
+
+    [Fact]
     public void A_byte_string_is_not_opened()
     {
         // {"a": h'A2616101616102'}: the bytes inside the byte string are a map with a repeated key. They are not read
@@ -176,6 +181,40 @@ public sealed class MdocCborTests
             "These make a different number of CborReaders than allowed, so a map they read can give a key twice "
             + "unnoticed. Use MdocCbor.Reader. Only for a reader of no outside map, change the allowed count and "
             + "its reason: " + string.Join("; ", offenders));
+    }
+
+    // How a source line decodes text itself: the reader's text calls, as a call or a method group, or UTF-8 bytes
+    // decoded with the platform's lax encoding. Comments count too, so a fixed count below stays exact.
+    private static readonly System.Text.RegularExpressions.Regex DecodesText = new(
+        @"\b(?:ReadTextString|ReadDefiniteLengthTextStringBytes|ReadStartIndefiniteLengthTextString)\b"
+        + @"|\bEncoding\.UTF8\.GetString\b");
+
+    [Theory]
+    [InlineData("var s = reader.ReadTextString();")]
+    [InlineData("Func<string> f = reader.ReadTextString;")]
+    [InlineData("var s = Encoding.UTF8.GetString(reader.ReadDefiniteLengthTextStringBytes().Span);")]
+    [InlineData("reader.ReadStartIndefiniteLengthTextString();")]
+    public void The_text_guard_sees_each_way_of_decoding_text(string line) => Assert.Matches(DecodesText, line);
+
+    /// <summary>
+    /// Every text this assembly decodes from a <see cref="CborReader"/> goes through <see cref="MdocCbor.ReadText"/>.
+    /// The reader's own <c>ReadTextString</c> in Lax mode puts U+FFFD where bytes are not UTF-8, so one call of it
+    /// would report a name or a value nobody wrote. No test of that field's path would notice. MdocCbor.cs's count
+    /// is fixed, so a decode added there fails here too until someone has decided it belongs.
+    /// </summary>
+    [Fact]
+    public void No_library_source_decodes_text_except_through_MdocCbor()
+    {
+        var src = Path.Combine(RepositoryRoot(), "src", "Tessio.Verifier.Core.Mdoc");
+        var obj = $"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}";
+        var offenders = Directory.EnumerateFiles(src, "*.cs", SearchOption.AllDirectories)
+            .Where(f => !f.Contains(obj, StringComparison.Ordinal))
+            .Select(f => (File: Path.GetRelativePath(src, f), Count: DecodesText.Count(File.ReadAllText(f))))
+            .Where(f => f.Count != (f.File == "MdocCbor.cs" ? 4 : 0))
+            .Select(f => $"{f.File} decodes text {f.Count} time(s)")
+            .ToList();
+
+        Assert.True(offenders.Count == 0, "Decode text with MdocCbor.ReadText: " + string.Join("; ", offenders));
     }
 
     private static string RepositoryRoot()

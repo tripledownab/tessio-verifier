@@ -66,7 +66,7 @@ internal static partial class CborValueConverter
         {
             case CborReaderState.TextString:
             case CborReaderState.StartIndefiniteLengthTextString:
-                return ReadText(reader);
+                return MdocCbor.ReadText(reader);
             case CborReaderState.UnsignedInteger:
             case CborReaderState.NegativeInteger:
                 return reader.ReadInt64();
@@ -113,7 +113,7 @@ internal static partial class CborValueConverter
                     // the text "4" and the integer 4 one key. Two keys distinct in CBOR that become one here are
                     // refused, not resolved by the last: RFC 8949 section 5.6.1 leaves that check to the application.
                     var key = reader.PeekState() is CborReaderState.TextString or CborReaderState.StartIndefiniteLengthTextString
-                        ? ReadText(reader)
+                        ? MdocCbor.ReadText(reader)
                         : reader.ReadInt64().ToString(System.Globalization.CultureInfo.InvariantCulture);
                     if (!map.TryAdd(key, Read(reader, depth + 1)))
                     {
@@ -157,7 +157,7 @@ internal static partial class CborValueConverter
                 $"A claim value's CBOR tag {(ulong)tag} holds a {reader.PeekState()}, where it requires text.");
         }
 
-        var text = ReadText(reader);
+        var text = MdocCbor.ReadText(reader);
         var valid = tag == FullDate
             ? DateOnly.TryParseExact(text, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture,
                 System.Globalization.DateTimeStyles.None, out _)
@@ -166,40 +166,5 @@ internal static partial class CborValueConverter
         return valid
             ? text
             : throw new InvalidOperationException($"A claim value's CBOR tag {(ulong)tag} holds text that is not its date.");
-    }
-
-    private static readonly System.Text.UTF8Encoding Utf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
-
-    // Text as the issuer signed it. The reader's own decoding depends on its mode: Lax puts U+FFFD where bytes are
-    // not UTF-8, so the result would report text the issuer never signed. Each chunk of an indefinite-length
-    // string is decoded alone: RFC 8949 section 3.2.3 lets no code point span two chunks.
-    private static string ReadText(CborReader reader)
-    {
-        if (reader.PeekState() != CborReaderState.StartIndefiniteLengthTextString)
-        {
-            return Decode(reader.ReadDefiniteLengthTextStringBytes().Span);
-        }
-
-        var text = new System.Text.StringBuilder();
-        reader.ReadStartIndefiniteLengthTextString();
-        while (reader.PeekState() != CborReaderState.EndIndefiniteLengthTextString)
-        {
-            text.Append(Decode(reader.ReadDefiniteLengthTextStringBytes().Span));
-        }
-
-        reader.ReadEndIndefiniteLengthTextString();
-        return text.ToString();
-    }
-
-    private static string Decode(ReadOnlySpan<byte> utf8)
-    {
-        try
-        {
-            return Utf8.GetString(utf8);
-        }
-        catch (System.Text.DecoderFallbackException)
-        {
-            throw new InvalidOperationException("A claim value holds text that is not UTF-8.");
-        }
     }
 }
