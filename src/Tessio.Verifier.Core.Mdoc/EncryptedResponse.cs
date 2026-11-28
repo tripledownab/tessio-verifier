@@ -33,7 +33,7 @@ internal static class EncryptedResponse
         {
             var reader = MdocCbor.Reader(encryptedResponse);
             reader.ReadStartArray();
-            var label = reader.ReadTextString();
+            var label = MdocCbor.ReadText(reader);
             if (label != "dcapi")
             {
                 throw new MdocProcessingException(
@@ -45,7 +45,7 @@ internal static class EncryptedResponse
             reader.ReadStartMap();
             while (reader.PeekState() != CborReaderState.EndMap)
             {
-                switch (reader.ReadTextString())
+                switch (MdocCbor.ReadText(reader))
                 {
                     case "enc":
                         enc = reader.ReadByteString();

@@ -152,7 +152,7 @@ internal sealed record MsoRevocationListToken(
     {
         var reader = new CborReader(type.EncodedValue);
         return reader.PeekState() == CborReaderState.TextString
-            ? string.Equals(reader.ReadTextString(), TypeOf(kind), StringComparison.Ordinal)
+            ? string.Equals(MdocCbor.ReadText(reader), TypeOf(kind), StringComparison.Ordinal)
             : kind == RevocationListKind.StatusList
               && reader.PeekState() == CborReaderState.UnsignedInteger
               && reader.ReadUInt64() == StatusListCoapContentFormat;

@@ -49,7 +49,7 @@ internal static class EncryptionInfo
             ECParameters? key = null;
             while (reader.PeekState() != CborReaderState.EndMap)
             {
-                if (reader.ReadTextString() == "recipientPublicKey")
+                if (MdocCbor.ReadText(reader) == "recipientPublicKey")
                 {
                     key = CoseKey.ReadEc2PublicKey(reader.ReadEncodedValue().ToArray());
                 }
@@ -82,7 +82,7 @@ internal static class EncryptionInfo
         {
             var reader = new CborReader(encryptionInfo, CborConformanceMode.Lax);
             reader.ReadStartArray();
-            var label = reader.ReadTextString();
+            var label = MdocCbor.ReadText(reader);
             if (label != "dcapi")
             {
                 throw new MdocProcessingException(

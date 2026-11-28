@@ -74,10 +74,10 @@ internal static class DeviceResponseParser
         reader.ReadStartMap();
         while (reader.PeekState() != CborReaderState.EndMap)
         {
-            switch (reader.ReadTextString())
+            switch (MdocCbor.ReadText(reader))
             {
                 case "version":
-                    version = reader.ReadTextString();
+                    version = MdocCbor.ReadText(reader);
                     break;
                 case "status":
                     status = reader.ReadInt64();
@@ -148,10 +148,10 @@ internal static class DeviceResponseParser
         reader.ReadStartMap();
         while (reader.PeekState() != CborReaderState.EndMap)
         {
-            switch (reader.ReadTextString())
+            switch (MdocCbor.ReadText(reader))
             {
                 case "docType":
-                    docType = reader.ReadTextString();
+                    docType = MdocCbor.ReadText(reader);
                     break;
                 case "issuerSigned":
                     (nameSpaces, issuerAuth) = ReadIssuerSigned(reader);
@@ -190,13 +190,13 @@ internal static class DeviceResponseParser
         reader.ReadStartMap();
         while (reader.PeekState() != CborReaderState.EndMap)
         {
-            switch (reader.ReadTextString())
+            switch (MdocCbor.ReadText(reader))
             {
                 case "nameSpaces":
                     reader.ReadStartMap();
                     while (reader.PeekState() != CborReaderState.EndMap)
                     {
-                        var ns = reader.ReadTextString();
+                        var ns = MdocCbor.ReadText(reader);
                         List<ParsedIssuerSignedItem> items = [];
                         HashSet<string> identifiers = new(StringComparer.Ordinal);
                         reader.ReadStartArray();
@@ -262,13 +262,13 @@ internal static class DeviceResponseParser
         inner.ReadStartMap();
         while (inner.PeekState() != CborReaderState.EndMap)
         {
-            switch (inner.ReadTextString())
+            switch (MdocCbor.ReadText(inner))
             {
                 case "digestID":
                     digestId = inner.ReadInt64();
                     break;
                 case "elementIdentifier":
-                    elementIdentifier = inner.ReadTextString();
+                    elementIdentifier = MdocCbor.ReadText(inner);
                     break;
                 case "elementValue":
                     elementValue = CborValueConverter.Read(inner);
@@ -306,7 +306,7 @@ internal static class DeviceResponseParser
         reader.ReadStartMap();
         while (reader.PeekState() != CborReaderState.EndMap)
         {
-            switch (reader.ReadTextString())
+            switch (MdocCbor.ReadText(reader))
             {
                 case "nameSpaces":
                     nameSpacesBytes = reader.ReadEncodedValue().ToArray();
@@ -315,7 +315,7 @@ internal static class DeviceResponseParser
                     reader.ReadStartMap();
                     while (reader.PeekState() != CborReaderState.EndMap)
                     {
-                        switch (reader.ReadTextString())
+                        switch (MdocCbor.ReadText(reader))
                         {
                             case "deviceSignature":
                                 deviceSignature = reader.ReadEncodedValue().ToArray();
@@ -373,22 +373,22 @@ internal static class DeviceResponseParser
         reader.ReadStartMap();
         while (reader.PeekState() != CborReaderState.EndMap)
         {
-            switch (reader.ReadTextString())
+            switch (MdocCbor.ReadText(reader))
             {
                 case "version":
-                    version = reader.ReadTextString();
+                    version = MdocCbor.ReadText(reader);
                     break;
                 case "digestAlgorithm":
-                    digestAlgorithm = reader.ReadTextString();
+                    digestAlgorithm = MdocCbor.ReadText(reader);
                     break;
                 case "docType":
-                    docType = reader.ReadTextString();
+                    docType = MdocCbor.ReadText(reader);
                     break;
                 case "valueDigests":
                     reader.ReadStartMap();
                     while (reader.PeekState() != CborReaderState.EndMap)
                     {
-                        var ns = reader.ReadTextString();
+                        var ns = MdocCbor.ReadText(reader);
                         Dictionary<long, byte[]> digests = [];
                         reader.ReadStartMap();
                         while (reader.PeekState() != CborReaderState.EndMap)
@@ -406,7 +406,7 @@ internal static class DeviceResponseParser
                     reader.ReadStartMap();
                     while (reader.PeekState() != CborReaderState.EndMap)
                     {
-                        if (reader.ReadTextString() == "deviceKey")
+                        if (MdocCbor.ReadText(reader) == "deviceKey")
                         {
                             deviceKey = reader.ReadEncodedValue().ToArray();
                         }
@@ -426,7 +426,7 @@ internal static class DeviceResponseParser
                     reader.ReadStartMap();
                     while (reader.PeekState() != CborReaderState.EndMap)
                     {
-                        switch (reader.ReadTextString())
+                        switch (MdocCbor.ReadText(reader))
                         {
                             case "signed":
                                 signed = ReadTDate(reader);
@@ -481,6 +481,6 @@ internal static class DeviceResponseParser
             reader.ReadTag();
         }
 
-        return DateTimeOffset.Parse(reader.ReadTextString(), System.Globalization.CultureInfo.InvariantCulture);
+        return DateTimeOffset.Parse(MdocCbor.ReadText(reader), System.Globalization.CultureInfo.InvariantCulture);
     }
 }

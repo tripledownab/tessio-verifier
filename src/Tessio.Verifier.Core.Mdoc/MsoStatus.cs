@@ -56,7 +56,7 @@ internal static class MsoStatus
             reader.ReadStartMap();
             while (reader.PeekState() != CborReaderState.EndMap)
             {
-                switch (reader.ReadTextString())
+                switch (MdocCbor.ReadText(reader))
                 {
                     case "status_list":
                         references.Add(ReadReference(reader, RevocationListKind.StatusList));
@@ -92,7 +92,7 @@ internal static class MsoStatus
         reader.ReadStartMap();
         while (reader.PeekState() != CborReaderState.EndMap)
         {
-            switch (reader.ReadTextString())
+            switch (MdocCbor.ReadText(reader))
             {
                 // SPEC: EAA-6.2.10.1-13.1 and draft-ietf-oauth-status-list-20 section 6.3, idx is an unsigned
                 // integer. Read as one, then narrowed, so a value past a long is refused rather than wrapped.
@@ -108,7 +108,7 @@ internal static class MsoStatus
                     id = reader.ReadByteString();
                     break;
                 case "uri":
-                    uri = reader.ReadTextString();
+                    uri = MdocCbor.ReadText(reader);
                     break;
                 // SPEC: EAA-6.2.10.1-06 and -13.1, both structures may carry the certificate element.
                 case "certificate":

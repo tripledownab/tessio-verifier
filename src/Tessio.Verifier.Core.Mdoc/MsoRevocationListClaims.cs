@@ -37,7 +37,7 @@ internal static class MsoRevocationListClaims
             switch (reader.ReadInt64())
             {
                 case SubClaim:
-                    subject = reader.ReadTextString();
+                    subject = MdocCbor.ReadText(reader);
                     break;
                 case ExpClaim:
                     exp = ReadNumericDate(reader);
@@ -109,7 +109,7 @@ internal static class MsoRevocationListClaims
         reader.ReadStartMap();
         while (reader.PeekState() != CborReaderState.EndMap)
         {
-            switch (reader.ReadTextString())
+            switch (MdocCbor.ReadText(reader))
             {
                 case "bits":
                     bits = reader.ReadInt64();
@@ -138,7 +138,7 @@ internal static class MsoRevocationListClaims
         reader.ReadStartMap();
         while (reader.PeekState() != CborReaderState.EndMap)
         {
-            if (reader.ReadTextString() != "identifiers")
+            if (MdocCbor.ReadText(reader) != "identifiers")
             {
                 reader.SkipValue();
                 continue;

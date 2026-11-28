@@ -60,7 +60,7 @@ internal static class ZkDocumentParser
         reader.ReadStartMap();
         while (reader.PeekState() != CborReaderState.EndMap)
         {
-            switch (reader.ReadTextString())
+            switch (MdocCbor.ReadText(reader))
             {
                 case "proof":
                     proof = reader.ReadByteString();
@@ -97,13 +97,13 @@ internal static class ZkDocumentParser
         reader.ReadStartMap();
         while (reader.PeekState() != CborReaderState.EndMap)
         {
-            switch (reader.ReadTextString())
+            switch (MdocCbor.ReadText(reader))
             {
                 case "zkSystemId":
-                    zkSystemId = reader.ReadTextString();
+                    zkSystemId = MdocCbor.ReadText(reader);
                     break;
                 case "docType":
-                    docType = reader.ReadTextString();
+                    docType = MdocCbor.ReadText(reader);
                     break;
                 case "timestamp":
                     if (reader.PeekState() == CborReaderState.Tag)
@@ -111,7 +111,7 @@ internal static class ZkDocumentParser
                         reader.ReadTag();
                     }
 
-                    timestamp = reader.ReadTextString();
+                    timestamp = MdocCbor.ReadText(reader);
                     break;
                 case "issuerSigned":
                     nameSpaces = ReadIssuerSigned(reader);
@@ -168,7 +168,7 @@ internal static class ZkDocumentParser
         reader.ReadStartMap();
         while (reader.PeekState() != CborReaderState.EndMap)
         {
-            var nameSpace = reader.ReadTextString();
+            var nameSpace = MdocCbor.ReadText(reader);
             List<ZkDisclosedItem> items = [];
             reader.ReadStartArray();
             while (reader.PeekState() != CborReaderState.EndArray)
@@ -200,10 +200,10 @@ internal static class ZkDocumentParser
         reader.ReadStartMap();
         while (reader.PeekState() != CborReaderState.EndMap)
         {
-            switch (reader.ReadTextString())
+            switch (MdocCbor.ReadText(reader))
             {
                 case "elementIdentifier":
-                    identifier = reader.ReadTextString();
+                    identifier = MdocCbor.ReadText(reader);
                     break;
                 case "elementValue":
                     value = reader.ReadEncodedValue().ToArray();
