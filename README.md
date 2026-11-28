@@ -14,7 +14,7 @@ Verify credentials presented by EUDI Wallets directly from your .NET backend, ov
 
 ## Why this exists
 
-The EUDI Wallet arrives under Regulation (EU) 2024/1183. Member states must make a wallet available by **24 December 2026**. From **24 December 2027** a relying party that is required to use strong user authentication for online identification must also accept a wallet, and only when the user chooses to present one. Micro and small enterprises are out of scope, and both dates run from the implementing acts that entered into force on 24 December 2024 rather than from the regulation itself.
+The EUDI Wallet arrives under Regulation (EU) 2024/1183. Member states must make a wallet available by **24 December 2026**. From **24 December 2027** a private relying party that law or a contract requires to use strong user authentication for online identification must also accept a wallet when the user chooses to present one. Micro and small enterprises are out of scope. Both dates run from the implementing acts that entered into force on 24 December 2024 rather than from the regulation itself.
 
 If you verify those credentials from .NET, this library does the protocol and the cryptography and then proves it against tests written by someone else. It passes the OpenID Foundation conformance suite for OpenID4VP 1.0 HAIP verifiers in both credential formats the wallet uses, and every run is pinned to the source tree it ran against in `conformance-record.json`.
 
