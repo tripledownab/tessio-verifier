@@ -69,7 +69,7 @@ public sealed partial class MockWalletResponses : IDisposable
         ArgumentNullException.ThrowIfNull(session);
 
         var presentation = _issuer.IssuePresentation(
-            claims ?? claimValues?.Keys ?? ["age_over_18"],
+            NamesToDisclose(claims, claimValues),
             vct ?? DemoRequestOptionsFactory.DefaultVct,
             session.Request.Nonce,
             audience ?? session.Request.ClientId,
@@ -113,7 +113,7 @@ public sealed partial class MockWalletResponses : IDisposable
                 "Build it with ResponseMode.DirectPostJwt and register a ResponseEncryptionKeyStore key.");
 
         var presentation = _issuer.IssuePresentation(
-            claims ?? claimValues?.Keys ?? ["age_over_18"],
+            NamesToDisclose(claims, claimValues),
             vct ?? DemoRequestOptionsFactory.DefaultVct,
             session.Request.Nonce,
             audience ?? session.Request.ClientId,
@@ -208,7 +208,7 @@ public sealed partial class MockWalletResponses : IDisposable
                 "covers it. Build the session with a signing credential source, or with the AV builder.");
 
         var deviceResponse = _mdocIssuer.IssueDeviceResponse(
-            claimNames ?? claimValues?.Keys ?? ["age_over_18"],
+            NamesToDisclose(claimNames, claimValues),
             type,
             mdocNamespace ?? type,
             session.Request.ClientId,
@@ -260,7 +260,7 @@ public sealed partial class MockWalletResponses : IDisposable
         var transcript = Core.Mdoc.Iso18013AnnexC.BuildSessionTranscript(encryptionInfo, origin);
         var deviceResponse = Microsoft.IdentityModel.Tokens.Base64UrlEncoder.DecodeBytes(
             _mdocIssuer.IssueDeviceResponseOverTranscript(
-                claimNames ?? claimValues?.Keys ?? ["age_over_18"], type, mdocNamespace ?? type, transcript, claimValues));
+                NamesToDisclose(claimNames, claimValues), type, mdocNamespace ?? type, transcript, claimValues));
 
         return Microsoft.IdentityModel.Tokens.Base64UrlEncoder.Encode(
             Core.Mdoc.Iso18013AnnexC.SealResponse(deviceResponse, encryptionInfo, origin));
@@ -295,7 +295,7 @@ public sealed partial class MockWalletResponses : IDisposable
             request.Nonce,
             RequestParameters.AsksForEncryptedResponse(request) ? RequestParameters.TryGetEncryptionKeyThumbprint(request) : null);
         var deviceResponse = _mdocIssuer.IssueDeviceResponseOverTranscript(
-            claimNames ?? claimValues?.Keys ?? ["age_over_18"], type, mdocNamespace ?? type, transcript, claimValues);
+            NamesToDisclose(claimNames, claimValues), type, mdocNamespace ?? type, transcript, claimValues);
 
         return DcApiData(request, deviceResponse);
     }
@@ -323,7 +323,7 @@ public sealed partial class MockWalletResponses : IDisposable
         ArgumentException.ThrowIfNullOrWhiteSpace(origin);
 
         var presentation = _issuer.IssuePresentation(
-            claims ?? claimValues?.Keys ?? ["age_over_18"],
+            NamesToDisclose(claims, claimValues),
             vct ?? DemoRequestOptionsFactory.DefaultVct,
             request.Nonce,
             audience ?? $"origin:{origin}",
@@ -332,6 +332,15 @@ public sealed partial class MockWalletResponses : IDisposable
 
         return DcApiData(request, presentation);
     }
+
+    /// <summary>
+    /// The names an answer discloses: those asked for, else the keys of the values given, else <c>age_over_18</c>.
+    /// One rule for every answer, because a caller passing values alone must get those names disclosed, not
+    /// <c>age_over_18</c> with its names silently ignored.
+    /// </summary>
+    private static IEnumerable<string> NamesToDisclose(
+        IEnumerable<string>? names, IReadOnlyDictionary<string, object>? values) =>
+        names ?? values?.Keys ?? ["age_over_18"];
 
     /// <summary>The <c>data</c> object for one presentation, sealed when the request asked for that.</summary>
     private static string DcApiData(DcApiPresentationRequest request, string presentation)

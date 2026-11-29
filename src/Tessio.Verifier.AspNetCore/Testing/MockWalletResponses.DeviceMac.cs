@@ -49,19 +49,47 @@ public sealed partial class MockWalletResponses
     /// An answer to a Digital Credentials API request whose mdoc authenticates with deviceMac. Keyed to the key the
     /// request published, or to <paramref name="readerKey"/> when given, for a request that published none.
     /// </summary>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="readerKey"/> is not on P-256, has no public point or carries its private part.
+    /// </exception>
     public string CreateDcApiMdocMacResponse(DcApiPresentationRequest request, string origin, ECParameters? readerKey = null)
     {
         ArgumentNullException.ThrowIfNull(request);
         var encrypted = RequestParameters.AsksForEncryptedResponse(request);
         var transcript = SessionTranscriptBuilder.BuildForDcApi(
             origin, request.Nonce, encrypted ? RequestParameters.TryGetEncryptionKeyThumbprint(request) : null);
-        var key = readerKey
+        var key = (readerKey is { } given ? ReaderPublicKey(given, nameof(readerKey)) : (ECParameters?)null)
             ?? (RequestParameters.TryGetEncryptionJwkJson(request) is { } jwkJson
                 ? ReaderKeyOf(jwkJson)
                 : throw new InvalidOperationException("The request published no key; pass the reader key to MAC with."));
         var deviceResponse = _mdocIssuer.IssueDeviceResponseOverTranscript(
             ["age_over_18"], EuAgeVerificationDocType, EuAgeVerificationDocType, transcript, macReaderKey: key);
         return DcApiData(request, deviceResponse);
+    }
+
+    /// <summary>
+    /// Refuses a reader key a wallet could not use: one off P-256, which the MAC derivation needs, one with no public
+    /// point and one carrying the reader's private part. Without this the first two fail deep inside the key agreement
+    /// and a private one is taken silently. Kept apart from the verifier's own key checks, as the mock's MAC is
+    /// (MockMdocIssuer.DeviceMac.cs).
+    /// </summary>
+    /// <exception cref="ArgumentException">The key is not on P-256, has no public point or carries its private part.</exception>
+    private static ECParameters ReaderPublicKey(ECParameters readerKey, string paramName)
+    {
+        if (!(readerKey.Curve.IsNamed && readerKey.Curve.Oid.Value == ECCurve.NamedCurves.nistP256.Oid.Value))
+        {
+            throw new ArgumentException("The reader key must be on P-256.", paramName);
+        }
+
+        if (readerKey.Q.X is null || readerKey.Q.Y is null)
+        {
+            throw new ArgumentException("The reader key has no public point.", paramName);
+        }
+
+        return readerKey.D is null
+            ? readerKey
+            : throw new ArgumentException(
+                "Pass the reader's public key. A wallet keys its MAC to it and never holds the reader's private part.", paramName);
     }
 
     private static ECParameters ReaderKeyOf(string jwkJson)
