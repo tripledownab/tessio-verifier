@@ -21,6 +21,15 @@ namespace Tessio.Verifier.Core.Mdoc;
 /// the ISO/IEC 18013-5 second edition working draft puts it; the regulation does not say so.</item>
 /// </list>
 /// <para>
+/// The rule covers person identification data as much as attestations. Implementing Regulation (EU) 2026/1731,
+/// Annex I, replacing the annex to Implementing Regulation (EU) 2024/2977, section 4: person identification data
+/// "shall be issued in accordance with the standards set out in Annex II to Implementing Regulation (EU)
+/// 2024/2979, clauses 5 (SD-JWT VC format) and 6 (ISO/IEC-mdoc format) as applicable to electronic attestations of
+/// attributes". Clause 6.2.10 is not among the clauses it excludes. On the reading of -06.2 below, an issuer
+/// that signs its lists under a CA of its own, beside the one that signs its Document Signers, conforms only
+/// through -06.1, by naming that CA in the reference. No trust anchor configured here can stand in for it.
+/// </para>
+/// <para>
 /// Either way the list's x5chain must first be ONE signing path, every certificate in it signed by the next,
 /// as the platform verifies it. Only the top of that path is then held to the rule, because that is the
 /// certificate the rule names; a certificate merely present in the x5chain proves nothing.
@@ -41,6 +50,23 @@ namespace Tessio.Verifier.Core.Mdoc;
 /// </remarks>
 internal static class MsoRevocationTrust
 {
+    // Ends both -06.2 refusals. Both compare certificates and signatures, not reachability from a trusted root, so
+    // adding a trust anchor never changes these outcomes. An integrator reading the refusal alone went looking for a
+    // missing anchor all the same; this says where the fix lies instead. It names the reading as this library's,
+    // because -06.2 is ambiguous on which certificate of the MSO's x5chain it means (see the remarks).
+    private const string NoAnchorCanFixThis =
+        "Where the MSO's revocation reference names no certificate, this library reads EAA-6.2.10.1-06.2 as requiring "
+        + "the list's top to be signed by the certificate that signed the Document Signer, so no trust anchor can "
+        + "change this outcome. The issuer conforms by signing the list under that certificate or by naming the "
+        + "list's anchor in the reference's certificate element (-06.1).";
+
+    // Ends the refusal by name and key identifier, which also refuses a list that does conform when the certificate
+    // that signed the Document Signer is in neither place it is looked for and a certificate lacks a key identifier.
+    private const string CarryTheIssuer =
+        "The certificate that signed the Document Signer is neither the top of the list's chain nor in the MSO's "
+        + "x5chain, so only its name and authority key identifier can be compared. Carrying it in either place lets "
+        + "it be checked by signature instead.";
+
     /// <summary>The credential-side facts a list's trust is judged against.</summary>
     /// <param name="DocumentSignerChain">The MSO's x5chain, DER, the Document Signer first.</param>
     /// <param name="Trust">The trust seam's verdict on that chain.</param>
@@ -132,7 +158,8 @@ internal static class MsoRevocationTrust
             return ExtendsTo(chain, issuer, clock)
                 ? null
                 : Error(ErrorCodes.StatusInvalid,
-                    "The top of the MSO revocation list's chain was not signed by the certificate that signed the credential's Document Signer.");
+                    "The top of the MSO revocation list's chain was not signed by the certificate that signed the credential's Document Signer. "
+                    + NoAnchorCanFixThis);
         }
 
         // Neither carries it, so the seam must vouch for the list's own chain. Name AND key identifier, both required
@@ -141,7 +168,8 @@ internal static class MsoRevocationTrust
         if (!SameIssuer(chain[^1], documentSigner))
         {
             return Error(ErrorCodes.StatusInvalid,
-                "The top of the MSO revocation list's chain was not issued by the credential's Document Signer's issuer, by name and authority key identifier.");
+                "The top of the MSO revocation list's chain was not issued by the credential's Document Signer's issuer, by name and authority key identifier. "
+                + CarryTheIssuer + " " + NoAnchorCanFixThis);
         }
 
         return await SeamRefusesAsync(resolver, chain[0].Subject, token.CertificateChain, anchor, ct).ConfigureAwait(false);
