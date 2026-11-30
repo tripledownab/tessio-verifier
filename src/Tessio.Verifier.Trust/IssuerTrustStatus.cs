@@ -5,8 +5,9 @@ namespace Tessio.Verifier.Trust;
 /// </summary>
 /// <remarks>
 /// FROZEN contract (contracts-v0). Forward-compatible: new optional inputs may be added as init-only
-/// properties, which is how <see cref="TrustAnchorSubject"/>, <see cref="TrustAnchorThumbprint"/> and
-/// <see cref="TrustListExpired"/> arrived. No existing member changes.
+/// properties, which is how <see cref="TrustAnchorSubject"/>, <see cref="TrustAnchorThumbprint"/>,
+/// <see cref="TrustAnchorIsConfiguredCertificate"/> and <see cref="TrustListExpired"/> arrived. No existing
+/// member changes.
 /// </remarks>
 public sealed record IssuerTrustStatus
 {
@@ -51,6 +52,21 @@ public sealed record IssuerTrustStatus
     /// after the presentation, so the comparison it supports has to be one worth making.
     /// </remarks>
     public string? TrustAnchorThumbprint { get; init; }
+
+    /// <summary>
+    /// True when <see cref="TrustAnchorThumbprint"/> names a certificate the deployment configured as a trust
+    /// anchor, matched by its exact bytes. False when the resolver cannot say so, which is the default.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A thumbprint alone says which certificate the resolver named, not why. A resolver that trusts by key
+    /// can name the certificate it was shown, a presenter's own wrapper around a trusted key included. The
+    /// mdoc revocation check trusts the certificate that signed a Document Signer as an anchor in its own
+    /// right only when this is true, so a resolver that leaves it false keeps the stricter rule.
+    /// </para>
+    /// <para>Init-only and optional, so every existing construction still compiles unchanged.</para>
+    /// </remarks>
+    public bool TrustAnchorIsConfiguredCertificate { get; init; }
 
     /// <summary>
     /// True when the refusal is because the trust list itself is no longer current, not because of the

@@ -541,6 +541,9 @@ public sealed class StaticTrustListResolver : ITrustListResolver
             TrustListSource = _source,
             TrustAnchorSubject = anchor?.Subject,
             TrustAnchorThumbprint = anchor?.Thumbprint,
+            // Every anchor this resolver names is a configured certificate matched by bytes (MatchedAnchor.From
+            // is only ever given one), so naming one is saying so.
+            TrustAnchorIsConfiguredCertificate = anchor is not null,
         });
 
     /// <remarks>
@@ -564,6 +567,7 @@ public sealed class StaticTrustListResolver : ITrustListResolver
             TrustListSource = _source,
             TrustAnchorSubject = anchor?.Subject,
             TrustAnchorThumbprint = anchor?.Thumbprint,
+            TrustAnchorIsConfiguredCertificate = anchor is not null,
             // A reason quotes the presented chain's certificate names, which the presenter chose.
             Reason = MessageText.OneLine(reason),
         });

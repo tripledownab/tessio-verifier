@@ -38,8 +38,9 @@ public sealed partial class MdocVerifier
     /// <param name="trustListResolver">
     /// Trust seam deciding whether the Document Signer chain anchors on a trusted IACA root. The
     /// issuer identifier passed to it is the Document Signer certificate subject. It is also asked about an
-    /// MSO revocation list's anchor, which it must place on the same anchor as the Document Signer, unless the
-    /// MSO reference names the certificate itself (see <see cref="MdocVerifierOptions.CheckStatus"/>).
+    /// MSO revocation list's anchor, which it must place on the same anchor as the Document Signer or report as a
+    /// configured anchor itself (<see cref="Trust.IssuerTrustStatus.TrustAnchorIsConfiguredCertificate"/>), unless
+    /// the MSO reference names the certificate itself (see <see cref="MdocVerifierOptions.CheckStatus"/>).
     /// </param>
     /// <param name="options">Policy options; defaults match the SD-JWT verifier.</param>
     /// <param name="clock">Time source for the MSO validity window; system clock when null.</param>

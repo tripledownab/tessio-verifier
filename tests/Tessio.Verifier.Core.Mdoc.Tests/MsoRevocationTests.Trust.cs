@@ -32,8 +32,12 @@ public sealed partial class MsoRevocationTests
         Assert.Contains(refused.Errors, e => e.Message.Contains("no trust anchor can change this outcome", StringComparison.Ordinal));
     }
 
-    [Fact]
-    public async Task UnderASharedRoot_OnlyTheDocumentSignersOwnIacaMaySignTheList()
+    [Theory]
+    [InlineData(false)]
+    // Both IACAs configured beside the root, so each is an anchor in its own right: the sibling's still is not the
+    // certificate that signed this Document Signer.
+    [InlineData(true)]
+    public async Task UnderASharedRoot_OnlyTheDocumentSignersOwnIacaMaySignTheList(bool theIacasAreAnchorsToo)
     {
         using var rootKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         using var root = CertificateAuthority("CN=Test Shared Root", rootKey, issuer: null, issuerKey: null);
@@ -41,11 +45,12 @@ public sealed partial class MsoRevocationTests
         using var iaca = CertificateAuthority("CN=Test IACA One", iacaKey, root, rootKey);
         using var otherKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         using var otherIaca = CertificateAuthority("CN=Test IACA Two", otherKey, root, rootKey);
+        X509Certificate2[] anchors = theIacasAreAnchorsToo ? [root, iaca, otherIaca] : [root];
 
         using var builder = new MdocTestBuilder(iaca, iacaKey);
         builder.MsoStatus = RevocationListBuilder.StatusListReference(0, ListUri);
         var verifier = new MdocVerifier(
-            new StaticTrustListResolver([], source: "mdoc-test", trustAnchors: [root]),
+            new StaticTrustListResolver([], source: "mdoc-test", trustAnchors: anchors),
             clock: null, httpClient: new HttpClient(_http));
 
         using (var own = new RevocationListBuilder(iaca, iacaKey) { IncludeIssuerInChain = true })
@@ -57,7 +62,7 @@ public sealed partial class MsoRevocationTests
 
         // A fresh verifier, so the list above is not answered from cache.
         verifier = new MdocVerifier(
-            new StaticTrustListResolver([], source: "mdoc-test", trustAnchors: [root]),
+            new StaticTrustListResolver([], source: "mdoc-test", trustAnchors: anchors),
             clock: null, httpClient: new HttpClient(_http));
         using var sibling = new RevocationListBuilder(otherIaca, otherKey) { IncludeIssuerInChain = true };
         _http.Serve(ListUri, sibling.StatusList(ListUri, bits: 1, 0));
@@ -67,6 +72,32 @@ public sealed partial class MsoRevocationTests
         var refused = await verifier.VerifyAsync(Credential(builder), Context(builder));
         AssertRefused(refused, ErrorCodes.StatusInvalid);
         Assert.Contains(refused.Errors, e => e.Message.Contains("no trust anchor can change this outcome", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, true)] // the IACA is found at the top of the list's chain
+    [InlineData(true, false)] // only in the MSO's x5chain
+    public async Task AConformingList_IsAccepted_WhenTheIacaAndItsRootAreBothAnchors(bool msoCarriesIaca, bool listCarriesIaca)
+    {
+        // A trust list can publish an IACA and the root above it. The list is signed under the Document Signer's
+        // own IACA, as -06.2 requires, so trusting more of that hierarchy must not refuse it, wherever the
+        // presentation carries the IACA.
+        using var rootKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var root = CertificateAuthority("CN=Test Shared Root", rootKey, issuer: null, issuerKey: null);
+        using var iacaKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var iaca = CertificateAuthority("CN=Test IACA One", iacaKey, root, rootKey);
+        using var builder = new MdocTestBuilder(iaca, iacaKey) { X5ChainWithoutIssuer = !msoCarriesIaca };
+        builder.MsoStatus = RevocationListBuilder.StatusListReference(0, ListUri);
+        using var own = new RevocationListBuilder(iaca, iacaKey) { IncludeIssuerInChain = listCarriesIaca };
+        _http.Serve(ListUri, own.StatusList(ListUri, bits: 1, 0));
+        var verifier = new MdocVerifier(
+            new StaticTrustListResolver([], source: "mdoc-test", trustAnchors: [root, iaca]),
+            clock: null, httpClient: new HttpClient(_http));
+
+        var result = await verifier.VerifyAsync(Credential(builder), Context(builder));
+
+        Assert.True(result.IsValid, Codes(result));
     }
 
     [Fact]

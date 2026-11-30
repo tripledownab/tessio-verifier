@@ -42,7 +42,8 @@ public sealed class MdocVerifierOptions
     /// <remarks>
     /// A list is trusted only through the credential that referenced it: the certificate its MSO reference
     /// names, or else the certificate that signed the credential's own Document Signer, which the trust seam
-    /// must vouch for on the same anchor as the Document Signer. A seam that reports no
+    /// must vouch for on the same anchor as the Document Signer or as a configured anchor in its own right where it
+    /// sets <see cref="Trust.IssuerTrustStatus.TrustAnchorIsConfiguredCertificate"/>. A seam that reports no
     /// <see cref="Trust.IssuerTrustStatus.TrustAnchorThumbprint"/>, or that anchors on the Document Signer
     /// itself, cannot vouch for that certificate, so a credential whose MSO reference names no certificate
     /// fails with <see cref="ErrorCodes.StatusUnresolvable"/>. Anchor on IACA certificates, as for the

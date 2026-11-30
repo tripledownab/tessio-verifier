@@ -42,8 +42,9 @@ namespace Tessio.Verifier.Core.Mdoc;
 /// whose key signed the MSO; the sentence assumes the x5chain holds that one certificate. The certificate that
 /// signed it is looked for where the presentation carries it, as the top of the list's path or in the MSO's
 /// own x5chain, which the presenter can add to. Finding a certificate with the right key proves only the key,
-/// so it counts only once the trust seam vouches for that very certificate on the anchor it placed the
-/// Document Signer on; the list's path must then reach it. Where neither carries it, the path's top must name
+/// so it counts only once the trust seam vouches for that very certificate, on the anchor it placed the
+/// Document Signer on or as a configured anchor in its own right
+/// (<see cref="IssuerTrustStatus.TrustAnchorIsConfiguredCertificate"/>); the list's path must then reach it. Where neither carries it, the path's top must name
 /// the Document Signer's issuer, by name and authority key identifier, both present, and the seam must place
 /// the list's own chain on that same anchor. A seam that anchors the Document Signer itself can do neither.
 /// </para>
@@ -144,13 +145,20 @@ internal static class MsoRevocationTrust
         // The certificate that signed the Document Signer, where the presentation carries it: as the top of the
         // list's path, or in the MSO's x5chain. Holding the right key proves only the key: anyone can wrap that key
         // in a certificate of their own making, with none of the real one's limits. So it counts only once the
-        // seam vouches for THAT certificate, on the Document Signer's own anchor.
+        // seam vouches for THAT certificate, on the Document Signer's own anchor or as an anchor in its own right.
+        // The second is how a deployment that trusts an IACA and the root above it sees the IACA: asked about
+        // alone, it is anchored on itself, while the Document Signer's chain runs on to the root. It counts only
+        // where the seam says the anchor is a certificate the deployment configured, matched by bytes
+        // (IssuerTrustStatus.TrustAnchorIsConfiguredCertificate): a seam that trusts by key would name a
+        // presenter's own wrapper around the IACA's key the same way, with none of the real one's limits.
         var issuer = SignedBy(documentSigner, chain[^1], clock)
             ? chain[^1]
             : credentialChain.Skip(1).FirstOrDefault(c => SignedBy(documentSigner, c, clock));
         if (issuer is not null)
         {
-            if (await SeamRefusesAsync(resolver, issuer.Subject, [issuer.RawData], anchor, ct).ConfigureAwait(false) is { } refused)
+            var asConfiguredAnchor = Convert.ToHexString(SHA256.HashData(issuer.RawData));
+            if (await SeamRefusesAsync(resolver, issuer.Subject, [issuer.RawData], anchor, asConfiguredAnchor, ct)
+                    .ConfigureAwait(false) is { } refused)
             {
                 return refused;
             }
@@ -172,15 +180,18 @@ internal static class MsoRevocationTrust
                 + CarryTheIssuer + " " + NoAnchorCanFixThis);
         }
 
-        return await SeamRefusesAsync(resolver, chain[0].Subject, token.CertificateChain, anchor, ct).ConfigureAwait(false);
+        return await SeamRefusesAsync(resolver, chain[0].Subject, token.CertificateChain, anchor, asConfiguredAnchor: null, ct)
+            .ConfigureAwait(false);
     }
 
     /// <summary>
     /// Null when the seam trusts <paramref name="x5c"/> on exactly <paramref name="anchor"/>, the anchor it placed
-    /// the Document Signer on; else why not.
+    /// the Document Signer on or on <paramref name="asConfiguredAnchor"/> where given and the seam says that
+    /// anchor is a certificate the deployment configured; else why not.
     /// </summary>
     private static async Task<VerificationError?> SeamRefusesAsync(
-        ITrustListResolver resolver, string subject, ReadOnlyMemory<byte>[] x5c, string anchor, CancellationToken ct)
+        ITrustListResolver resolver, string subject, ReadOnlyMemory<byte>[] x5c, string anchor, string? asConfiguredAnchor,
+        CancellationToken ct)
     {
         var (trust, failure) = await TrustSeam.ResolveAsync(resolver, subject, x5c, ct).ConfigureAwait(false);
         if (failure is not null)
@@ -193,7 +204,11 @@ internal static class MsoRevocationTrust
             return Error(TrustSeam.RefusalCode(trust, ErrorCodes.StatusInvalid), $"The MSO revocation list's chain is not trusted: {trust.Reason}");
         }
 
-        return string.Equals(trust.TrustAnchorThumbprint, anchor, StringComparison.OrdinalIgnoreCase)
+        var onTheSameAnchor = string.Equals(trust.TrustAnchorThumbprint, anchor, StringComparison.OrdinalIgnoreCase);
+        var anAnchorItself = asConfiguredAnchor is not null
+            && trust.TrustAnchorIsConfiguredCertificate
+            && string.Equals(trust.TrustAnchorThumbprint, asConfiguredAnchor, StringComparison.OrdinalIgnoreCase);
+        return onTheSameAnchor || anAnchorItself
             ? null
             : Error(ErrorCodes.StatusInvalid,
                 "The MSO revocation list's chain anchors on a different trust anchor than the credential's Document Signer.");
