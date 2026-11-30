@@ -68,9 +68,13 @@ public sealed partial class MsoRevocationTests
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task ACertificateWithTheIacasKeyButNotTheIacasLimits_IsNotTheIaca(bool inTheListsChain)
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    // A seam that trusts by key names the certificate it was shown as the anchor. It does not say that certificate
+    // was configured, so the forgery must not count as an anchor in its own right.
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public async Task ACertificateWithTheIacasKeyButNotTheIacasLimits_IsNotTheIaca(bool inTheListsChain, bool seamTrustsByKey)
     {
         // The IACA allows no CA below it. A certificate of the attacker's own making wraps the IACA's PUBLIC key,
         // with its name and no such limit, and is put where the IACA would be: at the top of the list's chain, or
@@ -102,10 +106,35 @@ public sealed partial class MsoRevocationTests
             ExtraChainCertificate = inTheListsChain ? forged.RawData : null,
         };
         _http.Serve(ListUri, list.StatusList(ListUri, bits: 1, 0));
-        var verifier = new MdocVerifier(
-            new StaticTrustListResolver([], source: "mdoc-test", trustAnchors: [iaca]), clock: null, httpClient: new HttpClient(_http));
+        ITrustListResolver seam = new StaticTrustListResolver([], source: "mdoc-test", trustAnchors: [iaca]);
+        if (seamTrustsByKey)
+        {
+            seam = new TrustsByKey(iaca, seam);
+        }
+
+        var verifier = new MdocVerifier(seam, clock: null, httpClient: new HttpClient(_http));
 
         AssertRefused(await verifier.VerifyAsync(Credential(builder), Context(builder)), ErrorCodes.StatusInvalid);
+    }
+
+    /// <summary>
+    /// Trusts any certificate carrying <paramref name="trusted"/>'s public key and names that certificate as the
+    /// anchor, as a seam built on a list of keys might. It does not claim the certificate was configured.
+    /// </summary>
+    private sealed class TrustsByKey(X509Certificate2 trusted, ITrustListResolver otherwise) : ITrustListResolver
+    {
+        public Task<IssuerTrustStatus> ResolveAsync(string issuer, ReadOnlyMemory<byte>[] x5c, CancellationToken ct = default)
+        {
+            using var leaf = X509CertificateLoader.LoadCertificate(x5c[0].Span);
+            return leaf.PublicKey.EncodedKeyValue.RawData.AsSpan().SequenceEqual(trusted.PublicKey.EncodedKeyValue.RawData)
+                ? Task.FromResult(new IssuerTrustStatus
+                {
+                    Trusted = true,
+                    TrustListSource = "test",
+                    TrustAnchorThumbprint = Convert.ToHexString(SHA256.HashData(leaf.RawData)),
+                })
+                : otherwise.ResolveAsync(issuer, x5c, ct);
+        }
     }
 
     [Fact]
