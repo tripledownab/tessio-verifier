@@ -78,6 +78,8 @@ public sealed class StaticTrustListResolver : ITrustListResolver
     private readonly List<X509Certificate2> _trustAnchors;
     private readonly string _source;
     private readonly TimeProvider _clock;
+    private readonly CertificateRevocationPolicy? _revocation;
+    private readonly List<X509Certificate2> _anchorsRequiringStatus;
 
     /// <summary>Creates a resolver trusting exactly the given issuer identifiers.</summary>
     /// <param name="trustedIssuers">Issuer identifiers (iss values or certificate subjects).</param>
@@ -98,12 +100,75 @@ public sealed class StaticTrustListResolver : ITrustListResolver
         string source = "static",
         IEnumerable<X509Certificate2>? trustAnchors = null,
         TimeProvider? clock = null)
+        : this(trustedIssuers, source, trustAnchors, clock, revocation: null)
+    {
+    }
+
+    /// <summary>
+    /// As the constructor above, checking the revocation status of every chain it builds as
+    /// <paramref name="revocation"/> says.
+    /// </summary>
+    /// <param name="trustedIssuers">Issuer identifiers (iss values or certificate subjects).</param>
+    /// <param name="source">Label reported as <see cref="IssuerTrustStatus.TrustListSource"/>.</param>
+    /// <param name="trustAnchors">Root or pinned certificates that x5c chains must anchor on.</param>
+    /// <param name="clock">Time source for every certificate validity decision; system clock when null.</param>
+    /// <param name="revocation">The revocation policy. Null checks no revocation status.</param>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <see cref="CertificateRevocationPolicy.FetchTimeout"/> is zero, negative or longer than one minute.
+    /// </exception>
+    /// <exception cref="ArgumentException">
+    /// A certificate in <see cref="CertificateRevocationPolicy.AnchorsRequiringStatus"/> is not one of
+    /// <paramref name="trustAnchors"/> or is not self-signed.
+    /// </exception>
+    public StaticTrustListResolver(
+        IEnumerable<string> trustedIssuers,
+        string source,
+        IEnumerable<X509Certificate2>? trustAnchors,
+        TimeProvider? clock,
+        CertificateRevocationPolicy? revocation)
     {
         ArgumentNullException.ThrowIfNull(trustedIssuers);
         _trustedIssuers = new HashSet<string>(trustedIssuers, StringComparer.Ordinal);
         _trustAnchors = trustAnchors?.ToList() ?? [];
         _source = source;
         _clock = clock ?? TimeProvider.System;
+        _revocation = revocation;
+        _anchorsRequiringStatus = revocation is null ? [] : AnchorsRequiringStatus(revocation);
+    }
+
+    // Checked here, because a mistake would otherwise be silent. A built chain always ends on a
+    // self-signed anchor. Naming an intermediate or a certificate that is not an anchor at all would
+    // never match and would quietly drop the requirement. Copied, so the caller cannot change
+    // it afterwards.
+    private List<X509Certificate2> AnchorsRequiringStatus(CertificateRevocationPolicy revocation)
+    {
+        // The platform reads zero as its own default and caps the value at one minute.
+        if (revocation.FetchTimeout <= TimeSpan.Zero || revocation.FetchTimeout > TimeSpan.FromMinutes(1))
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(revocation), revocation.FetchTimeout, "FetchTimeout must be more than zero and at most one minute.");
+        }
+
+        var required = revocation.AnchorsRequiringStatus.ToList();
+        foreach (var certificate in required)
+        {
+            if (!_trustAnchors.Exists(a => a.RawData.AsSpan().SequenceEqual(certificate.RawData)))
+            {
+                throw new ArgumentException(
+                    $"'{certificate.Subject}' requires revocation status but is not a configured trust anchor.",
+                    nameof(revocation));
+            }
+
+            if (!certificate.SubjectName.RawData.AsSpan().SequenceEqual(certificate.IssuerName.RawData))
+            {
+                throw new ArgumentException(
+                    $"'{certificate.Subject}' requires revocation status but is not self-signed. A chain ends on "
+                    + "its root, so name the root.",
+                    nameof(revocation));
+            }
+        }
+
+        return required;
     }
 
     /// <inheritdoc />
@@ -157,7 +222,7 @@ public sealed class StaticTrustListResolver : ITrustListResolver
                 + $"Chain status: {because}",
                 null)
             : NotTrusted(
-                $"The certificate chain presented by '{issuer}' anchors on a configured trust anchor that "
+                $"The certificate chain presented by '{issuer}' anchors on a configured trust anchor but "
                 + $"cannot be relied on. {because}",
                 anchor);
     }
@@ -246,35 +311,18 @@ public sealed class StaticTrustListResolver : ITrustListResolver
                     MatchedAnchor.From(pinned));
             }
 
-            using var chain = new X509Chain();
-            chain.ChainPolicy.TrustMode = X509ChainTrustMode.CustomRootTrust;
             // THE SAME INSTANT THE PINNED BRANCH ABOVE USES. X509Chain reads the system clock unless
             // it is told otherwise, so leaving this unset would judge one question at two different
             // times: a caller replaying a stored presentation would get their chosen instant when the
             // operator pinned a leaf, and wall-clock time when the operator pinned a root. Which
             // branch runs is a configuration detail, and it must not decide what "expired" means.
-            chain.ChainPolicy.VerificationTime = _clock.GetUtcNow().UtcDateTime;
-            // Certificate revocation is the production trust layer's concern; credential revocation
-            // is checked separately via Token Status Lists.
-            chain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
-            // The chain is built from what was presented and what is configured, and nothing else. A
-            // certificate can name a URL for its issuer's certificate, and the platform follows it
-            // unless told not to, so the answer would depend on a host the certificate chose. For an
-            // SD-JWT VC, HAIP 1.0 Final section 6.1.1 requires the x5c header to carry the trust chain
-            // without the anchor, so nothing is missing. A Token Status List signer may send its own
-            // certificate alone (section 6.1), and it anchors when the certificate that issued it is
-            // configured alongside its root.
-            chain.ChainPolicy.DisableCertificateDownloads = true;
-            foreach (var anchor in _trustAnchors)
-            {
-                chain.ChainPolicy.CustomTrustStore.Add(anchor);
-            }
+            var at = _clock.GetUtcNow().UtcDateTime;
 
-            foreach (var intermediate in certificates.Skip(1))
-            {
-                chain.ChainPolicy.ExtraStore.Add(intermediate);
-            }
-
+            // No network access on this build, whatever the revocation policy. A platform build with online
+            // revocation fetches CRLs even for a chain that reaches an anchor and then fails another check.
+            // Until the chain has passed, its URLs may be whatever its presenter chose. Revocation is
+            // checked after, below.
+            using var chain = NewChain(at, certificates, X509RevocationMode.NoCheck);
             if (chain.Build(leaf))
             {
                 // The LAST element is the anchor the platform settled on. Taking it from the built chain
@@ -300,7 +348,9 @@ public sealed class StaticTrustListResolver : ITrustListResolver
                         "A certificate chain was built against a custom trust store and terminated on a "
                         + "certificate that is not in it. Trust anchor attribution cannot be relied on in "
                         + "this process.");
-                return (true, null, MatchedAnchor.From(configured));
+
+                var revoked = _revocation is null ? null : RevocationRefusal(at, certificates, leaf, configured);
+                return (revoked is null, revoked, MatchedAnchor.From(configured));
             }
 
             var status = string.Join("; ", chain.ChainStatus
@@ -343,6 +393,82 @@ public sealed class StaticTrustListResolver : ITrustListResolver
                 certificate.Dispose();
             }
         }
+    }
+
+    /// <summary>A chain over the presented certificates and the configured anchors and nothing else.</summary>
+    /// <remarks>
+    /// The chain is built from what was presented and what is configured. A certificate can name a URL
+    /// for its issuer's certificate, and the platform follows it unless told not to, so the answer would
+    /// depend on a host the certificate chose. For an SD-JWT VC, HAIP 1.0 Final section 6.1.1 requires the
+    /// x5c header to carry the trust chain without the anchor, so nothing is missing. A Token Status List
+    /// signer may send its own certificate alone (section 6.1), and it anchors when the certificate that
+    /// issued it is configured alongside its root.
+    /// </remarks>
+    private X509Chain NewChain(DateTime at, List<X509Certificate2> presented, X509RevocationMode revocation)
+    {
+        var chain = new X509Chain();
+        chain.ChainPolicy.TrustMode = X509ChainTrustMode.CustomRootTrust;
+        chain.ChainPolicy.VerificationTime = at;
+        chain.ChainPolicy.RevocationMode = revocation;
+        chain.ChainPolicy.DisableCertificateDownloads = true;
+        foreach (var anchor in _trustAnchors)
+        {
+            chain.ChainPolicy.CustomTrustStore.Add(anchor);
+        }
+
+        foreach (var intermediate in presented.Skip(1))
+        {
+            chain.ChainPolicy.ExtraStore.Add(intermediate);
+        }
+
+        return chain;
+    }
+
+    /// <summary>
+    /// Why a chain that anchored must still be refused for its revocation status. Null when it may be
+    /// relied on. See <see cref="CertificateRevocationPolicy"/> for the rules.
+    /// </summary>
+    private string? RevocationRefusal(
+        DateTime at, List<X509Certificate2> presented, X509Certificate2 leaf, X509Certificate2 anchor)
+    {
+        // The policy's default revocation flag, ExcludeRoot, leaves the anchor unchecked: nothing above it
+        // can revoke it.
+        using var chain = NewChain(at, presented, X509RevocationMode.Online);
+        chain.ChainPolicy.UrlRetrievalTimeout = _revocation!.FetchTimeout;
+        chain.Build(leaf);
+
+        const X509ChainStatusFlags unknown =
+            X509ChainStatusFlags.RevocationStatusUnknown | X509ChainStatusFlags.OfflineRevocation;
+        string? unestablished = null;
+        foreach (var element in chain.ChainElements)
+        {
+            var flags = element.ChainElementStatus.Aggregate(
+                X509ChainStatusFlags.NoError, (all, s) => all | s.Status);
+            if (flags.HasFlag(X509ChainStatusFlags.Revoked))
+            {
+                return $"The certificate '{element.Certificate.Subject}' is revoked.";
+            }
+
+            // Any other flag was raised by this build alone, since the one without revocation passed. It
+            // is not a missing answer, so it is refused under every anchor rather than read as one. On
+            // Linux no such flag is known to occur: a CRL that does not verify, has lapsed or carries an
+            // unknown critical extension is reported as unknown. Other platforms map their errors
+            // differently. This keeps whatever they report from passing as an unknown status.
+            if ((flags & ~unknown) != X509ChainStatusFlags.NoError)
+            {
+                return $"Revocation checking of '{element.Certificate.Subject}' failed: {flags}.";
+            }
+
+            if ((flags & unknown) != X509ChainStatusFlags.NoError)
+            {
+                unestablished ??= element.Certificate.Subject;
+            }
+        }
+
+        var required = _anchorsRequiringStatus.Exists(a => a.RawData.AsSpan().SequenceEqual(anchor.RawData));
+        return unestablished is not null && required
+            ? $"The revocation status of '{unestablished}' could not be established."
+            : null;
     }
 
     /// <summary>
