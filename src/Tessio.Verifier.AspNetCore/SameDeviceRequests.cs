@@ -14,7 +14,8 @@ namespace Tessio.Verifier.AspNetCore;
 /// </para>
 /// <para>
 /// The callback reads the mark from the stored request, never from the path the post arrived on: a post to
-/// the plain callback path for a bound session would otherwise skip the hold.
+/// the plain callback path for a bound session would otherwise skip the hold. The path is consulted only where it
+/// can add a safeguard and never remove one: the return redirect (<see cref="IsCallbackPath"/>).
 /// </para>
 /// </remarks>
 internal static class SameDeviceRequests
@@ -23,12 +24,16 @@ internal static class SameDeviceRequests
     public const string CallbackPath = "/callback/same-device";
 
     /// <summary>Whether <paramref name="request"/> was minted for the same-device flow.</summary>
+    public static bool IsSameDevice(PresentationRequest request) =>
+        RequestParameters.TryGetResponseUri(request) is { } responseUri
+        && Uri.TryCreate(responseUri, UriKind.Absolute, out var uri)
+        && IsCallbackPath(uri.AbsolutePath);
+
+    /// <summary>Whether <paramref name="path"/> is the same-device callback, under any route prefix.</summary>
     /// <remarks>
     /// Case insensitive and blind to a trailing slash, as routing is, so a request whose wallet would reach the
     /// same-device callback is never read as cross-device.
     /// </remarks>
-    public static bool IsSameDevice(PresentationRequest request) =>
-        RequestParameters.TryGetResponseUri(request) is { } responseUri
-        && Uri.TryCreate(responseUri, UriKind.Absolute, out var uri)
-        && uri.AbsolutePath.TrimEnd('/').EndsWith(CallbackPath, StringComparison.OrdinalIgnoreCase);
+    public static bool IsCallbackPath(string? path) =>
+        path is not null && path.TrimEnd('/').EndsWith(CallbackPath, StringComparison.OrdinalIgnoreCase);
 }

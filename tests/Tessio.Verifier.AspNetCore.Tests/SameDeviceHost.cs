@@ -29,7 +29,8 @@ internal sealed class SameDeviceHost : IAsyncDisposable
         Func<IServiceProvider, ISessionStore>? store = null,
         TimeSpan? sessionLifetime = null,
         ILoggerProvider? logs = null,
-        Func<IPresentationRequestBuilder, IPresentationRequestBuilder>? builder = null)
+        Func<IPresentationRequestBuilder, IPresentationRequestBuilder>? builder = null,
+        ReturnRedirect returnRedirect = ReturnRedirect.Always)
     {
         _host = new HostBuilder()
             .ConfigureWebHost(web => web
@@ -61,6 +62,7 @@ internal sealed class SameDeviceHost : IAsyncDisposable
                         options.RequestedClaims = ["age_over_18"];
                         options.CompleteOnlyOnValidResponse = completeOnlyOnValidResponse;
                         options.SessionLifetime = sessionLifetime ?? options.SessionLifetime;
+                        options.ReturnRedirect = returnRedirect;
                     });
                 })
                 .Configure(app => app.UseRouting().UseEndpoints(e => e.MapTessioVerifier())))

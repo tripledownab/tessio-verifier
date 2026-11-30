@@ -38,6 +38,13 @@ public static class TessioVerifierEndpointRouteBuilderExtensions
         var options = endpoints.ServiceProvider.GetRequiredService<IOptions<VerifierOptions>>().Value;
         var prefix = NormalizePrefix(routePrefix ?? options.RoutePrefix);
 
+        // A value outside the enum would drop the cross-device redirect without anyone having chosen to.
+        if (!Enum.IsDefined(options.ReturnRedirect))
+        {
+            throw new InvalidOperationException(
+                $"VerifierOptions.ReturnRedirect is {(int)options.ReturnRedirect}, which is not a ReturnRedirect value.");
+        }
+
         // Fail fast rather than let a demo configuration face real wallets. See docs/going-live.md.
         if (options.Mode == VerifierMode.Live)
         {
