@@ -495,6 +495,35 @@ var clock = TimeProvider.System;   // or a fixed one, when replaying something f
 new StaticTrustListResolver(issuers, trustAnchors: [rootCertificate], clock: clock);
 ```
 
+**Certificate revocation is not checked unless you pass a `CertificateRevocationPolicy`.** With one,
+every certificate in a chain that anchored is checked against the CRL its CRL Distribution Point names.
+The anchor itself is not checked, since nothing above it can revoke it. A certificate a CRL lists as
+revoked is refused under every anchor. When a status cannot be established, because a CRL cannot be
+fetched, does not verify, has lapsed or is not named at all, the chain is refused only if it anchors on
+one of `AnchorsRequiringStatus`; under any other anchor it passes as before. Name the roots of
+certificate authorities whose terms require relying parties to check status. The resolver refuses to be
+built when one of them is not self-signed or not among its anchors, because a chain always ends on a
+root and the requirement would otherwise be dropped without a word. Many test and pilot issuers publish
+no CRL or one that does not answer. Requiring status everywhere would refuse every credential they issue.
+A pinned certificate builds no chain and is never checked; remove it from the anchors to withdraw it.
+
+The chain is built first with no network access. Only a chain that has passed every other check is built
+again with online revocation checking, so the URLs fetched are those named by certificates your anchor
+vouches for. Where a CRL gives no answer, the platform may also ask an OCSP responder the certificate
+names. Issuer certificates are still never downloaded.
+
+The second build blocks while it fetches. Each CRL or OCSP fetch may take up to `FetchTimeout` (five
+seconds unless you set it; it must be more than zero and at most one minute), so a chain with several
+can block for several times that. The platform caches successful fetches in files under the process's
+home directory, but not failures: a certificate authority that does not answer costs the timeout on
+every check. A `clock:` set in the past governs the certificates' validity windows, not which CRL is
+read, so a replayed presentation is judged against the CRLs as published now.
+
+```csharp
+new StaticTrustListResolver(issuers, "my-trust-list", [rootCertificate, strictRoot], clock,
+    new CertificateRevocationPolicy { AnchorsRequiringStatus = [strictRoot] });
+```
+
 For metadata-only issuers a plain identifier list works, loaded from a JSON document of the form `{"trusted_issuers": ["https://issuer.example", ...]}` on disk or at an HTTPS URL:
 
 ```csharp
@@ -535,7 +564,7 @@ current anchors back later answers a different question from the one an auditor 
 
 ### Debugging a chain that will not build
 
-`StaticTrustListResolver` refuses on four paths, and they say different things:
+`StaticTrustListResolver` refuses on the paths below. Each says something different:
 
 | Refusal | The reason states |
 |---|---|
@@ -543,6 +572,7 @@ current anchors back later answers a different question from the one an auditor 
 | An x5c chain arrived and the list holds no anchors | that this list does not accept a certificate-carried key |
 | A pinned certificate matched and its validity window had closed | that certificate's subject and window |
 | The chain would not build | the platform's chain status, the leaf's own issuer, and the leaf's authority key identifier |
+| The chain built but a revocation policy refused it | the subject of the certificate that is revoked, whose status could not be established or whose revocation check failed |
 
 Only the last one describes why a chain failed, and when its names look right and it still fails, two
 environment variables widen it. Both are off by default, because a reason becomes a
