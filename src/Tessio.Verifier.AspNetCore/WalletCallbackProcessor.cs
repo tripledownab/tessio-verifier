@@ -28,9 +28,13 @@ internal enum CallbackOutcome
 /// </summary>
 /// <remarks>
 /// The session id is carried out because HAIP 1.0 5.1 requires the response to the wallet's POST to
-/// contain a <c>redirect_uri</c>, and its destination is this session's own return page.
+/// contain a <c>redirect_uri</c> whose destination is this session's own return page. Whether the session
+/// is same-device is carried for the same reason: <see cref="ReturnRedirect.SameDeviceOnly"/> drops the
+/// redirect for the other flow only. <see cref="WalletCallbackProcessor.ProcessAsync"/> sets it in one place,
+/// from the session's stored request, for every result that names a session.
 /// </remarks>
-internal readonly record struct CallbackResult(CallbackOutcome Outcome, string? SessionId, string? ResponseCode = null);
+internal readonly record struct CallbackResult(
+    CallbackOutcome Outcome, string? SessionId, string? ResponseCode = null, bool SameDevice = false);
 
 /// <summary>
 /// Processes a wallet authorization response end to end: parse (<see cref="WalletResponseParser"/>),
@@ -126,6 +130,18 @@ internal sealed partial class WalletCallbackProcessor
             return new CallbackResult(CallbackOutcome.UnknownSession, null);
         }
 
+        // The flow is read off the stored request, never off the path the post arrived on, as the hold reads it.
+        // A held response always counts: its code is redeemed only through the redirect.
+        var result = await ProcessForSessionAsync(session, parsed, ct).ConfigureAwait(false);
+        return result with
+        {
+            SameDevice = SameDeviceRequests.IsSameDevice(session.Request) || result.ResponseCode is not null,
+        };
+    }
+
+    private async Task<CallbackResult> ProcessForSessionAsync(
+        VerificationSession session, ParsedWalletResponse parsed, CancellationToken ct)
+    {
         if (session.Status != VerificationSessionStatus.Pending)
         {
             Log.CallbackNotPending(_logger, session.SessionId, session.Status);

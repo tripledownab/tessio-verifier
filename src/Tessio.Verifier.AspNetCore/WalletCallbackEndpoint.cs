@@ -6,8 +6,8 @@ namespace Tessio.Verifier.AspNetCore;
 
 /// <summary>
 /// The wallet's <c>response_uri</c>, <c>POST {prefix}/callback</c> and its same-device twin: reading the form,
-/// handing it to <see cref="WalletCallbackProcessor"/>, and answering the wallet with a status and a
-/// <c>redirect_uri</c>.
+/// handing it to <see cref="WalletCallbackProcessor"/>, and answering the wallet with a status and, unless
+/// <see cref="VerifierOptions.ReturnRedirect"/> drops it for a cross-device session, a <c>redirect_uri</c>.
 /// </summary>
 internal static class WalletCallbackEndpoint
 {
@@ -27,6 +27,10 @@ internal static class WalletCallbackEndpoint
             await RefuseAsync(http, "The request's host does not make a URI.", serializerOptions).ConfigureAwait(false);
             return;
         }
+
+        // Read before processing for the same reason: an option the endpoint cannot act on must throw while the
+        // session is still untouched.
+        var redirectCrossDevice = RedirectsCrossDevice(http);
 
         // SPEC: OpenID4VP 1.0 §8.2 — wallets POST application/x-www-form-urlencoded to response_uri. Only that
         // type reaches the form reader: HasFormContentType also admits multipart, which the response parser refuses
@@ -83,10 +87,31 @@ internal static class WalletCallbackEndpoint
             _ => (StatusCodes.Status400BadRequest, "invalid_response"),
         };
 
-        await http.Response.WriteAsJsonAsync(
-            error is null ? new { redirect_uri = RedirectUri(origin, prefix, result) } : (object)new { error },
-            serializerOptions, http.RequestAborted).ConfigureAwait(false);
+        // A same-device session is always answered with one, as HAIP 1.0 section 5.1 requires. It counts as
+        // same-device by its stored request, a held code (both in CallbackResult.SameDevice) or the path the wallet
+        // posted to. The path can only add a redirect, never remove one, so trusting it here is safe where trusting
+        // it for the hold would not be. It covers the session the store bound whose stored request lost its mark:
+        // nothing else tells the endpoint about that binding when the response is refused.
+        var redirect = result.SameDevice || SameDeviceRequests.IsCallbackPath(http.Request.Path) || redirectCrossDevice;
+        object answer = error is not null ? new { error }
+            : redirect ? new { redirect_uri = RedirectUri(origin, prefix, result) }
+            : new { };
+        await http.Response.WriteAsJsonAsync(answer, serializerOptions, http.RequestAborted).ConfigureAwait(false);
     }
+
+    /// <summary>
+    /// Whether a cross-device response is answered with a <c>redirect_uri</c>: unless the host chose
+    /// <see cref="ReturnRedirect.SameDeviceOnly"/>, which OpenID4VP 1.0 section 8.2 allows there.
+    /// </summary>
+    private static bool RedirectsCrossDevice(HttpContext http) =>
+        http.RequestServices.GetRequiredService<Microsoft.Extensions.Options.IOptions<VerifierOptions>>().Value
+            .ReturnRedirect switch
+        {
+            ReturnRedirect.Always => true,
+            ReturnRedirect.SameDeviceOnly => false,
+            // MapTessioVerifier refuses any other value at startup, so reaching here means the options changed since.
+            var other => throw new InvalidOperationException($"VerifierOptions.ReturnRedirect is {(int)other}, which is not a ReturnRedirect value."),
+        };
 
     /// <summary>
     /// Where the wallet sends the user after a processed response: the session's return page, with a response
@@ -102,7 +127,9 @@ internal static class WalletCallbackEndpoint
     /// <para>
     /// EVERY ONE CARRIES A CODE. Only the code for a held same-device presentation can be redeemed. The
     /// others are fresh and stored nowhere, so the browser lands on the return page, whose redemption finds
-    /// nothing, and shows the session as it stands. A wallet gets the same shape of answer in both flows.
+    /// nothing and shows the session as it stands. Under the default <see cref="ReturnRedirect.Always"/> a
+    /// wallet gets the same shape of answer in both flows. <see cref="ReturnRedirect.SameDeviceOnly"/> gives
+    /// up that sameness: a cross-device response is answered with an empty object.
     /// </para>
     /// </remarks>
     private static string RedirectUri(string origin, string prefix, CallbackResult result) =>

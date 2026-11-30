@@ -70,6 +70,13 @@ public sealed class VerifierOptions
     public bool CompleteOnlyOnValidResponse { get; set; }
 
     /// <summary>
+    /// Which processed wallet responses are answered with a <c>redirect_uri</c> to the session's return page.
+    /// Defaults to <see cref="AspNetCore.ReturnRedirect.Always"/>. A same-device session always gets one, as
+    /// HAIP 1.0 section 5.1 requires; see <see cref="AspNetCore.ReturnRedirect"/> for what the other value costs.
+    /// </summary>
+    public ReturnRedirect ReturnRedirect { get; set; } = ReturnRedirect.Always;
+
+    /// <summary>
     /// Expected mdoc document type when <see cref="CredentialFormat"/> is <c>mso_mdoc</c>.
     /// Defaults to the mobile driving licence (<c>org.iso.18013.5.1.mDL</c>).
     /// </summary>
