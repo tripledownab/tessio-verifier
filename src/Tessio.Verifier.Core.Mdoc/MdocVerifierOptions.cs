@@ -14,6 +14,22 @@ public sealed class MdocVerifierOptions
     /// required. Defaults to true, matching <see cref="SdJwtVcVerifierOptions.RequireKeyBinding"/>.
     /// When false, a present deviceSignature is still verified.
     /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Turning this off skips device authentication only for a document that carries no <c>deviceSigned</c>.
+    /// A document that carries one is still held to it, so the session transcript is still needed: either
+    /// <see cref="MdocVerificationContext.SessionTranscript"/> or the inputs it is built from
+    /// (<see cref="MdocVerificationContext.ClientId"/>, <see cref="MdocVerificationContext.Nonce"/> and
+    /// <see cref="MdocVerificationContext.ResponseUri"/>). Without them the document is refused with
+    /// <see cref="MdocErrorCodes.DeviceAuthInvalid"/>.
+    /// </para>
+    /// <para>
+    /// That includes a stored response verified again later, for an incident review or as a test fixture. There
+    /// is deliberately no mode that checks the issuer's side alone: its result would read valid with nothing
+    /// showing the holder presented it. To verify a response again, store its session transcript with it and
+    /// pass it as <see cref="MdocVerificationContext.SessionTranscript"/>.
+    /// </para>
+    /// </remarks>
     public bool RequireDeviceAuth { get; set; } = true;
 
     /// <summary>

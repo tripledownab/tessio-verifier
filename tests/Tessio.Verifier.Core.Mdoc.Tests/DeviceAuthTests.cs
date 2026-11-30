@@ -227,10 +227,12 @@ public sealed class DeviceAuthTests : IDisposable
         Assert.Contains("AcceptDeviceMac", error.Message, StringComparison.Ordinal);
     }
 
-    [Fact]
-    public async Task MissingTranscriptInputs_FailClosed()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)] // a document that carries deviceSigned is held to it either way (MdocVerifierOptions remarks)
+    public async Task MissingTranscriptInputs_FailClosed(bool requireDeviceAuth)
     {
-        var result = await VerifierFor(_builder).VerifyAsync(
+        var result = await VerifierFor(_builder, new MdocVerifierOptions { RequireDeviceAuth = requireDeviceAuth }).VerifyAsync(
             Credential(_builder), new MdocVerificationContext { ExpectedDocType = MdocTestBuilder.DefaultDocType });
 
         Assert.False(result.IsValid);
