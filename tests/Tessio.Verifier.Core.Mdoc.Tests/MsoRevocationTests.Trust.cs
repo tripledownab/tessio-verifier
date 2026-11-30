@@ -13,17 +13,23 @@ public sealed partial class MsoRevocationTests
 {
     // ---- Trust: EAA-6.2.10.1-06 ----
 
-    [Fact]
-    public async Task AListAnchoredOnAnotherTrustedRoot_IsRefused()
+    [Theory]
+    [InlineData(true)] // the MSO's x5chain carries its IACA, so the list is held to that IACA's key
+    [InlineData(false)] // it does not, so the list is held to the IACA's name and key identifier
+    public async Task AListAnchoredOnAnotherTrustedRoot_IsRefused(bool msoCarriesIaca)
     {
         // The deployment trusts both IACAs. The list is signed under the second, the credential under the
-        // first. Trusting any configured root is exactly what -06.2 rules out.
+        // first. Trusting any configured root is exactly what -06.2 rules out, so the refusal says the fix lies
+        // with the issuer. The second IACA is already trusted, so adding anchors would change nothing.
         using var other = new MdocTestBuilder("CN=Test Other IACA");
         using var foreign = new RevocationListBuilder(other.IacaCertificate, other.IacaKey);
+        _builder.X5ChainWithoutIssuer = !msoCarriesIaca;
         _builder.MsoStatus = RevocationListBuilder.StatusListReference(0, ListUri);
         _http.Serve(ListUri, foreign.StatusList(ListUri, bits: 1, 0));
 
-        AssertRefused(await VerifyAsync(Verifier(extraAnchors: other.IacaCertificate)), ErrorCodes.StatusInvalid);
+        var refused = await VerifyAsync(Verifier(extraAnchors: other.IacaCertificate));
+        AssertRefused(refused, ErrorCodes.StatusInvalid);
+        Assert.Contains(refused.Errors, e => e.Message.Contains("no trust anchor can change this outcome", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -56,7 +62,11 @@ public sealed partial class MsoRevocationTests
         using var sibling = new RevocationListBuilder(otherIaca, otherKey) { IncludeIssuerInChain = true };
         _http.Serve(ListUri, sibling.StatusList(ListUri, bits: 1, 0));
 
-        AssertRefused(await verifier.VerifyAsync(Credential(builder), Context(builder)), ErrorCodes.StatusInvalid);
+        // The refusal says the fix lies with the issuer: the sibling chains to the trusted root, so an integrator
+        // adding anchors would change nothing.
+        var refused = await verifier.VerifyAsync(Credential(builder), Context(builder));
+        AssertRefused(refused, ErrorCodes.StatusInvalid);
+        Assert.Contains(refused.Errors, e => e.Message.Contains("no trust anchor can change this outcome", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -221,7 +231,10 @@ public sealed partial class MsoRevocationTests
         _http.Serve(ListUri, list.StatusList(ListUri, bits: 1, 0));
         var verifier = new MdocVerifier(new SameAnchorForAll(), clock: null, httpClient: new HttpClient(_http));
 
-        AssertRefused(await verifier.VerifyAsync(Credential(builder), Context(builder)), ErrorCodes.StatusInvalid);
+        // The list conforms, so the refusal must name the fix that is open to this issuer: carrying its IACA.
+        var refused = await verifier.VerifyAsync(Credential(builder), Context(builder));
+        AssertRefused(refused, ErrorCodes.StatusInvalid);
+        Assert.Contains(refused.Errors, e => e.Message.Contains("lets it be checked by signature", StringComparison.Ordinal));
     }
 
     [Fact]
