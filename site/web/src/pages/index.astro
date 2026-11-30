@@ -42,7 +42,7 @@ const features = [
   },
   {
     title: 'Pluggable trust',
-    body: 'Trust is a seam, not a hardcode. `ITrustListResolver` already backs a dev resolver, pinned anchors, and a refreshing reader for the live EU age verification trusted list. The national issuer lists are not published yet; when they are, it is a swap behind the same API.',
+    body: 'Trust is a seam, not a hardcode. The shipped `StaticTrustListResolver` trusts the issuers and anchor certificates you configure, pinned certificates included. From 0.39.0 it can also check certificate revocation against each certificate\'s CRL. A reader for a published trusted list plugs in behind the same `ITrustListResolver` interface.',
   },
 ];
 
