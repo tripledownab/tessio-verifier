@@ -6,7 +6,7 @@ namespace Tessio.Verifier.Trust;
 /// <remarks>
 /// FROZEN contract (contracts-v0). Forward-compatible: new optional inputs may be added as init-only
 /// properties, which is how <see cref="TrustAnchorSubject"/>, <see cref="TrustAnchorThumbprint"/>,
-/// <see cref="TrustAnchorIsConfiguredCertificate"/> and <see cref="TrustListExpired"/> arrived. No existing
+/// <see cref="TrustAnchorIsConfiguredCertificate"/>, <see cref="TrustListExpired"/> and <see cref="TrustAnchorRefused"/> arrived. No existing
 /// member changes.
 /// </remarks>
 public sealed record IssuerTrustStatus
@@ -89,4 +89,26 @@ public sealed record IssuerTrustStatus
     /// construction still compiles unchanged and still reports <c>issuer_untrusted</c>.</para>
     /// </remarks>
     public bool TrustListExpired { get; init; }
+
+    /// <summary>
+    /// True when the deployment itself refused the anchor a source would have trusted: its operator's decision, not
+    /// the list's.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// For a deployment that keeps a list of anchors it will not trust whatever vouches for them, for example after an
+    /// issuer's key was exposed. A resolver that applies such a list refuses what the anchor vouches for. This flag
+    /// lets the verifiers report <c>trust_anchor_refused</c> rather than <c>issuer_untrusted</c> (or
+    /// <c>status_invalid</c> for a status or revocation list signer). Those would read as a presenter whose issuer no
+    /// source knows, when the issuer is known and was refused on purpose.
+    /// </para>
+    /// <para>
+    /// Name the refused anchor in <see cref="TrustAnchorSubject"/> and <see cref="TrustAnchorThumbprint"/>: this is a
+    /// refusal that knows which anchor it matched. When this flag and <see cref="TrustListExpired"/> are both set,
+    /// this one decides the code, because the deployment refused the anchor whatever state the list is in.
+    /// </para>
+    /// <para>Meaningful only when <see cref="Trusted"/> is false. Init-only and optional, so every existing
+    /// construction still compiles unchanged and still reports <c>issuer_untrusted</c>.</para>
+    /// </remarks>
+    public bool TrustAnchorRefused { get; init; }
 }
