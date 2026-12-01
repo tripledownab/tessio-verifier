@@ -57,8 +57,8 @@ public static class ErrorCodes
     public const string TrustListExpired = "trust_list_expired";
 
     /// <summary>
-    /// The issuer was refused because the deployment refused the trust anchor that would vouch for it, whatever source
-    /// trusts that anchor. Reported when the resolver sets <c>IssuerTrustStatus.TrustAnchorRefused</c>.
+    /// The issuer was refused on purpose by the deployment, through the trust anchor that would vouch for it or its
+    /// identifier, whatever source trusts it. Reported when the resolver sets <c>IssuerTrustStatus.TrustAnchorRefused</c>.
     /// </summary>
     public const string TrustAnchorRefused = "trust_anchor_refused";
 

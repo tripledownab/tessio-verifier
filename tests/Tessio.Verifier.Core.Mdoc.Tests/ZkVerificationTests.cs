@@ -191,6 +191,23 @@ public sealed class ZkVerificationTests : IDisposable
         Assert.Empty(zk.Requests);
     }
 
+    [Fact]
+    public async Task A_refused_anchor_is_reported_as_refused_before_the_proof()
+    {
+        var zk = new StandInProofVerifier();
+
+        var result = await Verify(AvZkResponses.Build(), zk, trust: new RefusedAnchorResolver());
+
+        Assert.Equal(MdocErrorCodes.TrustAnchorRefused, Assert.Single(result.Errors).Code);
+        Assert.Empty(zk.Requests);
+    }
+
+    private sealed class RefusedAnchorResolver : ITrustListResolver
+    {
+        public Task<IssuerTrustStatus> ResolveAsync(string issuer, ReadOnlyMemory<byte>[] x5c, CancellationToken ct = default) =>
+            Task.FromResult(new IssuerTrustStatus { Trusted = false, Reason = "the anchor was refused", TrustAnchorRefused = true });
+    }
+
     private sealed class LapsedListResolver : ITrustListResolver
     {
         public Task<IssuerTrustStatus> ResolveAsync(string issuer, ReadOnlyMemory<byte>[] x5c, CancellationToken ct = default) =>

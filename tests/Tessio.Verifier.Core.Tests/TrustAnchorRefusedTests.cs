@@ -49,6 +49,13 @@ public class TrustAnchorRefusedTests
     }
 
     [Fact]
+    public void TheCodeIsTheDocumentedString()
+    {
+        // The string is the contract: callers group and match on it. The conformance harness lists it as a literal.
+        Assert.Equal("trust_anchor_refused", ErrorCodes.TrustAnchorRefused);
+    }
+
+    [Fact]
     public async Task OnATrustedVerdict_TheFlagChangesNothing()
     {
         // Trusted keeps the meaning its frozen contract gave it: the flag explains a refusal and never makes one.

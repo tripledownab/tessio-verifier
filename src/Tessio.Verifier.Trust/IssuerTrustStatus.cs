@@ -91,8 +91,8 @@ public sealed record IssuerTrustStatus
     public bool TrustListExpired { get; init; }
 
     /// <summary>
-    /// True when the deployment itself refused the anchor a source would have trusted: its operator's decision, not
-    /// the list's.
+    /// True when the deployment itself refused what a source would have trusted (an anchor or, on the identifier route,
+    /// an issuer): its operator's decision, not the list's.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -103,9 +103,8 @@ public sealed record IssuerTrustStatus
     /// source knows, when the issuer is known and was refused on purpose.
     /// </para>
     /// <para>
-    /// Name the refused anchor in <see cref="TrustAnchorSubject"/> and <see cref="TrustAnchorThumbprint"/>: this is a
-    /// refusal that knows which anchor it matched. When this flag and <see cref="TrustListExpired"/> are both set,
-    /// this one decides the code, because the deployment refused the anchor whatever state the list is in.
+    /// When this flag and <see cref="TrustListExpired"/> are both set, this one decides the code, because the
+    /// deployment refused the issuer whatever state the list is in.
     /// </para>
     /// <para>Meaningful only when <see cref="Trusted"/> is false. Init-only and optional, so every existing
     /// construction still compiles unchanged and still reports <c>issuer_untrusted</c>.</para>

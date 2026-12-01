@@ -35,6 +35,12 @@ internal sealed class FakeTrustListResolver : ITrustListResolver
     /// <summary>Whether a refusal says the deployment refused the anchor (<see cref="IssuerTrustStatus.TrustAnchorRefused"/>).</summary>
     public bool AnchorRefused { get; set; }
 
+    /// <summary>
+    /// Sets <see cref="AnchorRefused"/> on a trusted verdict as well, which the contract says means nothing. For the tests
+    /// that prove the flag never turns trust into a refusal.
+    /// </summary>
+    public bool AnchorRefusedEvenWhenTrusted { get; set; }
+
     public Task<IssuerTrustStatus> ResolveAsync(string issuer, ReadOnlyMemory<byte>[] x5c, CancellationToken ct = default)
     {
         SeenIssuer = issuer;
@@ -52,7 +58,7 @@ internal sealed class FakeTrustListResolver : ITrustListResolver
             TrustAnchorThumbprint = trusted ? Anchor?.Thumbprint : null,
             Reason = trusted ? null : "issuer not on the test trust list",
             TrustListExpired = !trusted && ListExpired,
-            TrustAnchorRefused = !trusted && AnchorRefused,
+            TrustAnchorRefused = AnchorRefused && (!trusted || AnchorRefusedEvenWhenTrusted),
         });
     }
 }

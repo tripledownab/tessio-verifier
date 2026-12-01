@@ -47,6 +47,26 @@ public sealed class TrustAnchorRefusedTests : IDisposable
         Assert.DoesNotContain(result.Errors, e => e.Code == MdocErrorCodes.TrustListExpired);
     }
 
+    [Fact]
+    public async Task OnATrustedVerdict_TheFlagChangesNothing()
+    {
+        var result = await new MdocVerifier(new TrustedButFlagged()).VerifyAsync(Credential(), Context());
+
+        Assert.True(result.IsValid, string.Join(", ", result.Errors.Select(e => e.Code)));
+    }
+
+    [Fact]
+    public void TheMdocAliasIsTheSameString()
+    {
+        Assert.Equal("trust_anchor_refused", MdocErrorCodes.TrustAnchorRefused);
+    }
+
+    private sealed class TrustedButFlagged : ITrustListResolver
+    {
+        public Task<IssuerTrustStatus> ResolveAsync(string issuer, ReadOnlyMemory<byte>[] x5c, CancellationToken ct = default) =>
+            Task.FromResult(new IssuerTrustStatus { Trusted = true, TrustListSource = "flagged", TrustAnchorRefused = true });
+    }
+
     private sealed class Refusing(bool listExpired) : ITrustListResolver
     {
         public Task<IssuerTrustStatus> ResolveAsync(string issuer, ReadOnlyMemory<byte>[] x5c, CancellationToken ct = default) =>
