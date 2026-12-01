@@ -230,6 +230,18 @@ public sealed partial class MsoRevocationTests
     }
 
     [Fact]
+    public async Task ARevocationListSigner_WhoseAnchorWasRefused_IsReportedAsRefused()
+    {
+        _builder.X5ChainWithoutIssuer = true;
+        _builder.MsoStatus = RevocationListBuilder.StatusListReference(0, ListUri);
+        _http.Serve(ListUri, _list.StatusList(ListUri, bits: 1, 0));
+
+        AssertRefused(
+            await VerifyAsync(Verifier(trust: new RefusesAllButTheDocumentSigner(_builder.DsCertificate, anchorRefused: true))),
+            ErrorCodes.TrustAnchorRefused);
+    }
+
+    [Fact]
     public async Task AnUntrustedListServedOnce_DoesNotStandInForTheGenuineOne()
     {
         using var other = new MdocTestBuilder("CN=Test Other IACA");
@@ -424,7 +436,8 @@ public sealed partial class MsoRevocationTests
     }
 
     /// <summary>Trusts only the Document Signer's chain, but names the same anchor for every chain.</summary>
-    private sealed class RefusesAllButTheDocumentSigner(X509Certificate2 documentSigner, bool listExpired = false) : ITrustListResolver
+    private sealed class RefusesAllButTheDocumentSigner(
+        X509Certificate2 documentSigner, bool listExpired = false, bool anchorRefused = false) : ITrustListResolver
     {
         public Task<IssuerTrustStatus> ResolveAsync(string issuer, ReadOnlyMemory<byte>[] x5c, CancellationToken ct = default)
         {
@@ -435,6 +448,7 @@ public sealed partial class MsoRevocationTests
                 TrustListSource = "test",
                 TrustAnchorThumbprint = "AA",
                 TrustListExpired = !trusted && listExpired,
+                TrustAnchorRefused = !trusted && anchorRefused,
             });
         }
     }

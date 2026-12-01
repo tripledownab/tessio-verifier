@@ -37,14 +37,17 @@ internal static class TrustSeam
     }
 
     /// <summary>
-    /// The code for a refusal: <see cref="ErrorCodes.TrustListExpired"/> when the resolver says the refusal is
-    /// the list's own, <paramref name="otherwise"/> when it is not. The one place a refusal's code is decided,
-    /// so a lapsed list reads the same whoever was asked about: a credential's issuer, a status list signer or
-    /// an MSO revocation list signer. Callers reach it only for a refusal: on a trusted verdict the flag means
+    /// The code for a refusal: <see cref="ErrorCodes.TrustAnchorRefused"/> when the resolver says the deployment
+    /// refused the anchor, <see cref="ErrorCodes.TrustListExpired"/> when it says the refusal is the list's own, and
+    /// <paramref name="otherwise"/> when it says neither. The one place a refusal's code is decided, so a refused
+    /// anchor and a lapsed list read the same whoever was asked about: a credential's issuer, a status list signer or
+    /// an MSO revocation list signer. Callers reach it only for a refusal: on a trusted verdict the flags mean
     /// nothing, because <see cref="IssuerTrustStatus.Trusted"/> keeps the meaning its contract froze.
     /// </summary>
     public static string RefusalCode(IssuerTrustStatus trust, string otherwise) =>
-        trust.TrustListExpired ? ErrorCodes.TrustListExpired : otherwise;
+        trust.TrustAnchorRefused ? ErrorCodes.TrustAnchorRefused
+        : trust.TrustListExpired ? ErrorCodes.TrustListExpired
+        : otherwise;
 
     /// <summary>The error for an issuer the resolver refused, with the resolver's reason when it gave one.</summary>
     public static VerificationError Refusal(IssuerTrustStatus trust, string fallbackMessage) => new()

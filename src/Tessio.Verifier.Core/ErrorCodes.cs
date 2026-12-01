@@ -57,6 +57,12 @@ public static class ErrorCodes
     public const string TrustListExpired = "trust_list_expired";
 
     /// <summary>
+    /// The issuer was refused on purpose by the deployment, through the trust anchor that would vouch for it or its
+    /// identifier, whatever source trusts it. Reported when the resolver sets <c>IssuerTrustStatus.TrustAnchorRefused</c>.
+    /// </summary>
+    public const string TrustAnchorRefused = "trust_anchor_refused";
+
+    /// <summary>
     /// The trust seam could not answer, for example because a trust list it reads is unreachable. The
     /// issuer was neither trusted nor refused, so the credential fails closed with this instead.
     /// </summary>

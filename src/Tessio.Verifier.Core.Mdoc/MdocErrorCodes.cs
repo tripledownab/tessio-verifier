@@ -30,6 +30,9 @@ public static class MdocErrorCodes
     /// <summary>The trust list that would vouch for the issuer is no longer current (shared with Core).</summary>
     public const string TrustListExpired = ErrorCodes.TrustListExpired;
 
+    /// <summary>The deployment refused the trust anchor that would vouch for the issuer (shared with Core).</summary>
+    public const string TrustAnchorRefused = ErrorCodes.TrustAnchorRefused;
+
     /// <summary>The MSO validity window has passed (shared with Core).</summary>
     public const string CredentialExpired = ErrorCodes.CredentialExpired;
 

@@ -265,6 +265,42 @@ public class StatusListTests
         Assert.DoesNotContain(ErrorCodes.StatusInvalid, codes);
     }
 
+    // A deployment can refuse the anchor a status list signer chains to, as it can the issuer's. The refusal then
+    // says so rather than reading as a bad status.
+    [Fact]
+    public async Task AStatusListSigner_WhoseAnchorWasRefused_IsReportedAsRefused()
+    {
+        using var builder = CredentialWithStatus(idx: 0);
+        using var otherSigner = new TestCredentialBuilder { Issuer = "https://someone-else.example" };
+        var token = otherSigner.BuildStatusListToken(StatusUri, bits: 1, statuses: [0]);
+        var trust = new FakeTrustListResolver { AnchorRefused = true };
+        trust.Untrusted.Add("https://someone-else.example");
+
+        var (verifier, _) = VerifierFor(builder, token, trust: trust);
+
+        var result = await verifier.VerifyAsync(
+            new PresentedCredential { Format = "dc+sd-jwt", RawValue = builder.Build() }, Context());
+
+        var codes = result.Errors.Select(e => e.Code).ToList();
+        Assert.Contains(ErrorCodes.TrustAnchorRefused, codes);
+        Assert.DoesNotContain(ErrorCodes.StatusInvalid, codes);
+    }
+
+    [Fact]
+    public async Task ATrustedStatusListSigner_WithTheRefusedFlagSet_IsStillTrusted()
+    {
+        using var builder = CredentialWithStatus(idx: 0);
+        var token = builder.BuildStatusListToken(StatusUri, bits: 1, statuses: [0]);
+        var trust = new FakeTrustListResolver { AnchorRefused = true, AnchorRefusedEvenWhenTrusted = true };
+
+        var (verifier, _) = VerifierFor(builder, token, trust: trust);
+
+        var result = await verifier.VerifyAsync(
+            new PresentedCredential { Format = "dc+sd-jwt", RawValue = builder.Build() }, Context());
+
+        Assert.True(result.IsValid, string.Join(", ", result.Errors.Select(e => e.Code)));
+    }
+
     // SPEC: draft-ietf-oauth-status-list-20 section 1: "The Status Issuer can be either the Issuer or an
     // entity that has been authorized by the Issuer to issue Status List Tokens." The issuer authorises
     // by putting that uri inside the credential it signs, so a different BUT TRUSTED signer serving that
