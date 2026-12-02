@@ -38,12 +38,12 @@ internal static partial class HostedPages
     }
 
     /// <param name="sessionId">The session the page shows.</param>
-    /// <param name="prefix">The route prefix the endpoints are mapped under.</param>
+    /// <param name="publicPrefix">The path the routes answer at, path base included (<see cref="RoutePrefix.TryFor"/>).</param>
     /// <param name="mode">The verifier mode, shown on the page.</param>
     /// <param name="authorizationRequestUri">The request a wallet is handed, as a QR code and as text.</param>
     /// <param name="offerSameDevice">Whether to show the button that opens a wallet on this device.</param>
     public static HostedPage Start(
-        string sessionId, string prefix, VerifierMode mode, string authorizationRequestUri, bool offerSameDevice)
+        string sessionId, string publicPrefix, VerifierMode mode, string authorizationRequestUri, bool offerSameDevice)
     {
         var body = Fill(HostedPageAssets.StartBody, new Dictionary<string, string>
         {
@@ -52,25 +52,25 @@ internal static partial class HostedPages
             ["SAME_DEVICE_BUTTON"] = offerSameDevice ? HostedPageAssets.SameDeviceButton : "",
             // In Live mode scanning IS the flow; open the request section by default.
             ["DETAILS_OPEN"] = mode == VerifierMode.Live ? "open" : "",
-            ["STATUS_URL"] = WebUtility.HtmlEncode(SessionUrl(prefix, sessionId, "")),
+            ["STATUS_URL"] = WebUtility.HtmlEncode(SessionUrl(publicPrefix, sessionId, "")),
             ["AUTH_URI"] = WebUtility.HtmlEncode(authorizationRequestUri),
             ["QR_SVG"] = RenderQrCode(authorizationRequestUri),
         });
 
         var config = new PageConfig
         {
-            StreamUrl = SessionUrl(prefix, sessionId, "/stream"),
-            SameDeviceUrl = offerSameDevice ? $"{prefix}/same-device" : null,
+            StreamUrl = SessionUrl(publicPrefix, sessionId, "/stream"),
+            SameDeviceUrl = offerSameDevice ? $"{publicPrefix}/same-device" : null,
         };
         return Page(body, config, HostedPageAssets.StartScript);
     }
 
     /// <param name="sessionId">The session the wallet's redirect names.</param>
-    /// <param name="prefix">The route prefix the endpoints are mapped under.</param>
+    /// <param name="publicPrefix">The path the routes answer at, path base included (<see cref="RoutePrefix.TryFor"/>).</param>
     /// <param name="offerRedemption">
     /// Whether the page redeems the response code, which it can only when the store runs the same-device flow.
     /// </param>
-    public static HostedPage Return(string sessionId, string prefix, bool offerRedemption)
+    public static HostedPage Return(string sessionId, string publicPrefix, bool offerRedemption)
     {
         var body = Fill(HostedPageAssets.ReturnBody, new Dictionary<string, string>
         {
@@ -78,8 +78,8 @@ internal static partial class HostedPages
         });
         var config = new PageConfig
         {
-            StreamUrl = SessionUrl(prefix, sessionId, "/stream"),
-            RedeemUrl = offerRedemption ? SessionUrl(prefix, sessionId, "/redeem") : null,
+            StreamUrl = SessionUrl(publicPrefix, sessionId, "/stream"),
+            RedeemUrl = offerRedemption ? SessionUrl(publicPrefix, sessionId, "/redeem") : null,
         };
         return Page(body, config, HostedPageAssets.ReturnScript);
     }
@@ -105,8 +105,8 @@ internal static partial class HostedPages
         HostedPageResponses.ContentSecurityPolicy(script));
 
     /// <summary>A URL under one session, its id escaped as a path segment.</summary>
-    private static string SessionUrl(string prefix, string sessionId, string suffix) =>
-        $"{prefix}/{Uri.EscapeDataString(sessionId)}{suffix}";
+    private static string SessionUrl(string publicPrefix, string sessionId, string suffix) =>
+        $"{publicPrefix}/{Uri.EscapeDataString(sessionId)}{suffix}";
 
     /// <summary>
     /// Replaces every <c>__NAME__</c> placeholder in <paramref name="template"/> in a single pass, so a value
