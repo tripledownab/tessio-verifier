@@ -123,6 +123,28 @@ public sealed class SameDevicePageTests
     }
 
     [Fact]
+    public async Task UnderUsePathBase_TheSameDeviceButtonPostsUnderThePathBase()
+    {
+        // The button exists only in Live mode, so only a Live host shows where it posts. The real UsePathBase
+        // middleware sets the path base here, as a host mounted under one would.
+        using var host = new HostBuilder()
+            .ConfigureWebHost(web => web
+                .UseTestServer()
+                .ConfigureServices(services => services
+                    .AddSingleton<IPresentationRequestBuilder>(sp =>
+                        new NotTheDemoBuilder(new DemoPresentationRequestBuilder(TimeProvider.System)))
+                    .AddSingleton<Trust.ITrustListResolver>(new Trust.StaticTrustListResolver([]))
+                    .AddRouting()
+                    .AddTessioVerifier(options => options.Mode = VerifierMode.Live))
+                .Configure(app => app.UsePathBase("/x").UseRouting().UseEndpoints(e => e.MapTessioVerifier())))
+            .Start();
+
+        var page = await host.GetTestClient().GetStringAsync("/x/verify/start");
+
+        Assert.Contains("\"sameDeviceUrl\":\"/x/verify/same-device\"", page, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task AStoreThatCannotHold_GetsNoSameDeviceRoutes_AndAWarning()
     {
         var logs = new CapturingLoggerProvider();

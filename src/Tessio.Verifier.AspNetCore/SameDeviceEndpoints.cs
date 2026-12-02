@@ -39,10 +39,10 @@ namespace Tessio.Verifier.AspNetCore;
 internal static class SameDeviceEndpoints
 {
     /// <summary>Maps the routes that mint and redeem a same-device request.</summary>
-    public static void Map(IEndpointRouteBuilder endpoints, string prefix, JsonSerializerOptions serializerOptions)
+    public static void Map(IEndpointRouteBuilder endpoints, RoutePrefix prefix, JsonSerializerOptions serializerOptions)
     {
-        endpoints.MapPost($"{prefix}/same-device", (HttpContext http) => CreateAsync(http, prefix, serializerOptions));
-        endpoints.MapPost($"{prefix}/{{sessionId}}/redeem",
+        endpoints.MapPost($"{prefix.Template}/same-device", (HttpContext http) => CreateAsync(http, prefix, serializerOptions));
+        endpoints.MapPost($"{prefix.Template}/{{sessionId}}/redeem",
             (string sessionId, HttpContext http) => RedeemAsync(sessionId, http, serializerOptions));
     }
 
@@ -50,11 +50,11 @@ internal static class SameDeviceEndpoints
     /// Maps the return page. Every processed callback redirects to it, so it is mapped for every store; with
     /// <paramref name="offerRedemption"/> off it only shows the session, having nothing to redeem with.
     /// </summary>
-    public static void MapReturnPage(IEndpointRouteBuilder endpoints, string prefix, bool offerRedemption) =>
-        endpoints.MapGet($"{prefix}/{{sessionId}}/return",
+    public static void MapReturnPage(IEndpointRouteBuilder endpoints, RoutePrefix prefix, bool offerRedemption) =>
+        endpoints.MapGet($"{prefix.Template}/{{sessionId}}/return",
             (string sessionId, HttpContext http) => ReturnAsync(sessionId, http, prefix, offerRedemption));
 
-    private static async Task CreateAsync(HttpContext http, string prefix, JsonSerializerOptions serializerOptions)
+    private static async Task CreateAsync(HttpContext http, RoutePrefix prefix, JsonSerializerOptions serializerOptions)
     {
         if (RefusedAsNotJson(http))
         {
@@ -133,8 +133,14 @@ internal static class SameDeviceEndpoints
             .ConfigureAwait(false);
     }
 
-    private static async Task ReturnAsync(string sessionId, HttpContext http, string prefix, bool offerRedemption)
+    private static async Task ReturnAsync(string sessionId, HttpContext http, RoutePrefix prefix, bool offerRedemption)
     {
+        if (!prefix.TryFor(http.Request, out var publicPrefix))
+        {
+            http.Response.StatusCode = StatusCodes.Status400BadRequest;
+            return;
+        }
+
         var session = await http.RequestServices.GetRequiredService<ISessionStore>()
             .GetAsync(sessionId, http.RequestAborted).ConfigureAwait(false);
         if (session is null)
@@ -144,7 +150,7 @@ internal static class SameDeviceEndpoints
         }
 
         // The response code is in the fragment, which never reaches here.
-        await HostedPageResponses.WritePageAsync(http, HostedPages.Return(session.SessionId, prefix, offerRedemption))
+        await HostedPageResponses.WritePageAsync(http, HostedPages.Return(session.SessionId, publicPrefix, offerRedemption))
             .ConfigureAwait(false);
     }
 

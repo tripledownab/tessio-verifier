@@ -36,7 +36,7 @@ public static class TessioVerifierEndpointRouteBuilderExtensions
         ArgumentNullException.ThrowIfNull(endpoints);
 
         var options = endpoints.ServiceProvider.GetRequiredService<IOptions<VerifierOptions>>().Value;
-        var prefix = NormalizePrefix(routePrefix ?? options.RoutePrefix);
+        var prefix = new RoutePrefix(NormalizePrefix(routePrefix ?? options.RoutePrefix));
 
         // A value outside the enum would drop the cross-device redirect without anyone having chosen to.
         if (!Enum.IsDefined(options.ReturnRedirect))
@@ -63,11 +63,11 @@ public static class TessioVerifierEndpointRouteBuilderExtensions
             }
         }
 
-        endpoints.MapGet($"{prefix}/start", (HttpContext http) => SessionStartEndpoint.HandleAsync(http, prefix));
-        endpoints.MapGet($"{prefix}/request/{{requestId}}", (string requestId, HttpContext http) => ServeRequestObjectAsync(requestId, http));
-        endpoints.MapGet($"{prefix}/{{sessionId}}", (string sessionId, HttpContext http) => GetStatusAsync(sessionId, http));
-        endpoints.MapGet($"{prefix}/{{sessionId}}/stream", (string sessionId, HttpContext http) => SessionEventStream.StreamAsync(sessionId, http, SerializerOptions));
-        endpoints.MapPost($"{prefix}{WalletCallbackEndpoint.CallbackPath}", (HttpContext http) => WalletCallbackEndpoint.HandleAsync(http, prefix, SerializerOptions));
+        endpoints.MapGet($"{prefix.Template}/start", (HttpContext http) => SessionStartEndpoint.HandleAsync(http, prefix));
+        endpoints.MapGet($"{prefix.Template}/request/{{requestId}}", (string requestId, HttpContext http) => ServeRequestObjectAsync(requestId, http));
+        endpoints.MapGet($"{prefix.Template}/{{sessionId}}", (string sessionId, HttpContext http) => GetStatusAsync(sessionId, http));
+        endpoints.MapGet($"{prefix.Template}/{{sessionId}}/stream", (string sessionId, HttpContext http) => SessionEventStream.StreamAsync(sessionId, http, SerializerOptions));
+        endpoints.MapPost($"{prefix.Template}{WalletCallbackEndpoint.CallbackPath}", (HttpContext http) => WalletCallbackEndpoint.HandleAsync(http, prefix, SerializerOptions));
 
         // The return page is mapped whatever the store, because every processed callback redirects to it.
         var store = endpoints.ServiceProvider.GetRequiredService<ISessionStore>();
@@ -75,7 +75,7 @@ public static class TessioVerifierEndpointRouteBuilderExtensions
         SameDeviceEndpoints.MapReturnPage(endpoints, prefix, offerRedemption: sameDevice);
         if (sameDevice)
         {
-            endpoints.MapPost($"{prefix}{SameDeviceRequests.CallbackPath}", (HttpContext http) => WalletCallbackEndpoint.HandleAsync(http, prefix, SerializerOptions));
+            endpoints.MapPost($"{prefix.Template}{SameDeviceRequests.CallbackPath}", (HttpContext http) => WalletCallbackEndpoint.HandleAsync(http, prefix, SerializerOptions));
             SameDeviceEndpoints.Map(endpoints, prefix, SerializerOptions);
         }
         else
@@ -129,6 +129,7 @@ public static class TessioVerifierEndpointRouteBuilderExtensions
 
     private static string NormalizePrefix(string prefix)
     {
+        ArgumentNullException.ThrowIfNull(prefix, nameof(VerifierOptions.RoutePrefix));
         prefix = prefix.Trim();
         if (!prefix.StartsWith('/'))
         {

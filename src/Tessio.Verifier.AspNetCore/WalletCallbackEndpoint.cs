@@ -17,7 +17,7 @@ internal static class WalletCallbackEndpoint
     /// </summary>
     public const string CallbackPath = "/callback";
 
-    public static async Task HandleAsync(HttpContext http, string prefix, JsonSerializerOptions serializerOptions)
+    public static async Task HandleAsync(HttpContext http, RoutePrefix prefix, JsonSerializerOptions serializerOptions)
     {
         // Before anything is processed: the answer's redirect_uri is built from this origin, and a response
         // processed for a request the endpoint then cannot answer would leave the session changed and the wallet
@@ -25,6 +25,12 @@ internal static class WalletCallbackEndpoint
         if (!RequestOrigin.TryGet(http.Request, out var origin))
         {
             await RefuseAsync(http, "The request's host does not make a URI.", serializerOptions).ConfigureAwait(false);
+            return;
+        }
+
+        if (!prefix.TryFor(http.Request, out var publicPrefix))
+        {
+            await RefuseAsync(http, "The request's path base does not make a URI.", serializerOptions).ConfigureAwait(false);
             return;
         }
 
@@ -94,7 +100,7 @@ internal static class WalletCallbackEndpoint
         // nothing else tells the endpoint about that binding when the response is refused.
         var redirect = result.SameDevice || SameDeviceRequests.IsCallbackPath(http.Request.Path) || redirectCrossDevice;
         object answer = error is not null ? new { error }
-            : redirect ? new { redirect_uri = RedirectUri(origin, prefix, result) }
+            : redirect ? new { redirect_uri = RedirectUri(origin, publicPrefix, result) }
             : new { };
         await http.Response.WriteAsJsonAsync(answer, serializerOptions, http.RequestAborted).ConfigureAwait(false);
     }
@@ -132,8 +138,8 @@ internal static class WalletCallbackEndpoint
     /// up that sameness: a cross-device response is answered with an empty object.
     /// </para>
     /// </remarks>
-    private static string RedirectUri(string origin, string prefix, CallbackResult result) =>
-        $"{origin}{prefix}/{Uri.EscapeDataString(result.SessionId!)}/return"
+    private static string RedirectUri(string origin, string publicPrefix, CallbackResult result) =>
+        $"{origin}{publicPrefix}/{Uri.EscapeDataString(result.SessionId!)}/return"
         + $"#response_code={result.ResponseCode ?? SameDeviceSecrets.NewSecret()}";
 
     private static bool IsUrlEncodedForm(HttpRequest request) =>

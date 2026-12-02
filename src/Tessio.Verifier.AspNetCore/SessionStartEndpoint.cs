@@ -12,10 +12,17 @@ namespace Tessio.Verifier.AspNetCore;
 /// </summary>
 internal static class SessionStartEndpoint
 {
-    public static async Task HandleAsync(HttpContext http, string prefix)
+    public static async Task HandleAsync(HttpContext http, RoutePrefix prefix)
     {
         var options = http.RequestServices.GetRequiredService<IOptions<VerifierOptions>>().Value;
         var store = http.RequestServices.GetRequiredService<ISessionStore>();
+        // Checked before a session is created, as CreateSessionAsync checks it, because the page needs it too.
+        if (!prefix.TryFor(http.Request, out var publicPrefix))
+        {
+            http.Response.StatusCode = StatusCodes.Status400BadRequest;
+            return;
+        }
+
         var session = await CreateSessionAsync(http, prefix, WalletCallbackEndpoint.CallbackPath, store.CreateAsync).ConfigureAwait(false);
         if (session is null)
         {
@@ -43,7 +50,7 @@ internal static class SessionStartEndpoint
 
         // Offered in Live mode only: the other modes answer the start page's own session themselves, and
         // nothing would answer a same-device one.
-        var page = HostedPages.Start(session.SessionId, prefix, options.Mode,
+        var page = HostedPages.Start(session.SessionId, publicPrefix, options.Mode,
             session.Request.AuthorizationRequestUri.ToString(),
             offerSameDevice: options.Mode == VerifierMode.Live && store is ISameDeviceSessionStore);
         await HostedPageResponses.WritePageAsync(http, page).ConfigureAwait(false);
@@ -60,16 +67,16 @@ internal static class SessionStartEndpoint
     /// (<see cref="RequestOrigin"/>). The caller answers that as a bad request.
     /// </returns>
     internal static async Task<VerificationSession?> CreateSessionAsync(
-        HttpContext http, string prefix, string callbackPath,
+        HttpContext http, RoutePrefix prefix, string callbackPath,
         Func<PresentationRequestOptions, CancellationToken, Task<VerificationSession>> create)
     {
         var options = http.RequestServices.GetRequiredService<IOptions<VerifierOptions>>().Value;
-        if (!RequestOrigin.TryGet(http.Request, out var origin))
+        if (!RequestOrigin.TryGet(http.Request, out var origin) || !prefix.TryFor(http.Request, out var publicPrefix))
         {
             return null;
         }
 
-        var responseUri = new Uri($"{origin}{prefix}{callbackPath}");
+        var responseUri = new Uri($"{origin}{publicPrefix}{callbackPath}");
 
         // A FRESH key per request (HAIP 1.0 §5): reusing one is a correlation
         // handle and a single point of retrospective compromise. Held until the session expires; the

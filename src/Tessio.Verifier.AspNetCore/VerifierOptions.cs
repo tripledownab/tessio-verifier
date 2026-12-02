@@ -113,7 +113,10 @@ public sealed class VerifierOptions
 
     /// <summary>
     /// URL path prefix under which <see cref="TessioVerifierEndpointRouteBuilderExtensions.MapTessioVerifier"/>
-    /// mounts its endpoints. Default: <c>/verify</c>.
+    /// mounts its endpoints. Default: <c>/verify</c>. Surrounding spaces and trailing slashes are trimmed. What is left
+    /// is written into the addresses the routes hand out, so it must be plain path segments (letters, digits and the
+    /// characters RFC 3986 lets a path carry unescaped, with no empty, <c>.</c> or <c>..</c> segment). Mapping refuses
+    /// a null prefix or any other with an <see cref="ArgumentException"/>.
     /// </summary>
     public string RoutePrefix { get; set; } = "/verify";
 
