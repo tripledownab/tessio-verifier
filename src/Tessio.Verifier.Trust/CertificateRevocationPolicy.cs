@@ -32,12 +32,24 @@ namespace Tessio.Verifier.Trust;
 /// public hosts are asked. OCSP is not used.
 /// </para>
 /// <para>
-/// <b>What it costs.</b> Each CRL fetch may take up to <see cref="FetchTimeout"/>. Every URL a
-/// certificate names is tried in turn until one answers, certificate by certificate. A CRL that verified
-/// is reused for an hour or until its nextUpdate, whichever comes first. It stays in use past the hour
-/// while a fetch fails. An older CRL fetched later does not replace it. A fetch that failed is not
-/// remembered: a certificate authority that does not answer costs the timeout on every check. A resolver
-/// keeps up to 256 CRLs, so build one and keep it.
+/// <b>What it costs.</b> Establishing a chain's status may take up to <see cref="FetchTimeout"/> in all.
+/// The chain's certificates are checked in turn from the anchor down. Each certificate's CRL locations
+/// are chosen by its issuer, so whoever holds a CA's key cannot spend that time before the CA's own
+/// revocation is read. For each certificate, CRLs kept from earlier checks answer first, without a
+/// fetch. One that lists the certificate outweighs one that does not. Otherwise its first four HTTP or
+/// HTTPS locations are fetched at once, except those whose fetch failed in the last minute. A CRL that
+/// lists the certificate answers as soon as it arrives. The other fetches then stop. Any other answer
+/// waits for every location, so one that does not answer cannot hide one that lists the certificate. A
+/// location after the fourth is never asked, so a revocation listed only there is not seen. A
+/// certificate still unchecked when the time is up is answered only from a kept CRL. That is one kept
+/// within the hour or an older one whose fetch failed in the last minute. A fetch still running then
+/// carries on to the same limit. What it finds counts for the next check. A caller that cancels ends its
+/// fetches and gets no verdict. A CRL that verified is reused for an hour or until its nextUpdate,
+/// whichever comes first. Past the hour it is fetched again. It stays in use only while that fetch
+/// fails. An older CRL fetched later does not replace it. A fetch that failed is remembered for a
+/// minute, so a certificate authority that does not answer costs the timeout once a minute rather than
+/// on every check. The price is that a CRL published in that minute is read only once it ends. A
+/// resolver keeps up to 256 CRLs and 256 failures, so build one and keep it.
 /// </para>
 /// <para>
 /// <b>Stricter than RFC 5280 section 6.3.3</b> in three places, each giving an unknown status rather
@@ -59,7 +71,8 @@ public sealed class CertificateRevocationPolicy
     public IReadOnlyCollection<X509Certificate2> AnchorsRequiringStatus { get; init; } = [];
 
     /// <summary>
-    /// How long each CRL fetch may take before its status counts as unknown. More than zero and at most
+    /// How long establishing one chain's revocation status may take, all its CRL fetches together, before
+    /// the status still missing counts as unknown. No single fetch runs longer. More than zero and at most
     /// one minute. The library's ten second limit on any single request applies as well.
     /// </summary>
     public TimeSpan FetchTimeout { get; init; } = TimeSpan.FromSeconds(5);

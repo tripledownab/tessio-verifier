@@ -438,14 +438,36 @@ public sealed class StaticTrustListResolver : ITrustListResolver
     {
         // Every element but the last, the anchor: nothing above it can revoke it. Each is checked against
         // the CRL of the element above it, its issuer in the chain just built.
+        //
+        // From the anchor down, in turn, under one budget of the fetch timeout for the whole chain, so a chain
+        // naming several CRLs on a dead host waits once. Top down because each certificate's CRL locations
+        // are chosen by its issuer: whoever holds a CA's key chooses those below it, never the ones its own
+        // revocation is published at, so it cannot spend the budget before that revocation is read. A
+        // certificate still unchecked when the budget ends is answered from a kept CRL or not at all. That is
+        // one kept within the hour or an older one whose fetch failed in the last minute.
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        budget.CancelAfter(crls.FetchTimeout);
         string? unestablished = null;
-        for (var i = 0; i < chain.ChainElements.Count - 1; i++)
+        for (var i = chain.ChainElements.Count - 2; i >= 0; i--)
         {
             var certificate = chain.ChainElements[i].Certificate;
-            var (answer, why) = await crls
-                .CheckAsync(certificate, chain.ChainElements[i + 1].Certificate, ct).ConfigureAwait(false);
+            CrlAnswer answer;
+            string? why;
+            try
+            {
+                (answer, why) = await crls
+                    .CheckAsync(certificate, chain.ChainElements[i + 1].Certificate, budget.Token, ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                // The caller's own cancellation is thrown below, whatever was found.
+                (answer, why) = (CrlAnswer.Unknown,
+                    $"its CRLs did not arrive within the chain's {crls.FetchTimeout.TotalSeconds} second budget");
+            }
+
             if (answer == CrlAnswer.Revoked)
             {
+                ct.ThrowIfCancellationRequested();
                 return $"The certificate '{certificate.Subject}' is revoked.";
             }
 
@@ -455,6 +477,8 @@ public sealed class StaticTrustListResolver : ITrustListResolver
             }
         }
 
+        // A caller that has given up gets no verdict, even one the CRLs in hand would allow.
+        ct.ThrowIfCancellationRequested();
         var required = _anchorsRequiringStatus.Exists(a => a.RawData.AsSpan().SequenceEqual(anchor.RawData));
         return unestablished is not null && required
             ? $"The revocation status of {unestablished} could not be established."

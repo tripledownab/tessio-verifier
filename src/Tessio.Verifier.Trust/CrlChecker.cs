@@ -1,9 +1,7 @@
-// What belongs here: the revocation status of one certificate, from the CRL its issuer publishes,
-// fetched through OutboundFetch. The platform's chain builder is never asked to fetch, because it
-// reaches whatever address a certificate names.
+// What belongs here: the revocation status of one certificate, from the CRL its issuer publishes. Getting
+// that CRL and keeping it between checks are CrlSource's. The platform's chain builder is never asked
+// to fetch, because it reaches whatever address a certificate names.
 
-using System.Collections.Concurrent;
-using System.Formats.Asn1;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 
@@ -45,156 +43,154 @@ internal enum CrlAnswer
 /// which may be set in the past: a CRL is judged as current now.</param>
 internal sealed class CrlChecker(HttpClient client, TimeSpan fetchTimeout, TimeProvider clock)
 {
-    /// <summary>
-    /// How long a verified CRL is reused before it is fetched again, unless its nextUpdate comes first.
-    /// A CA may publish before its nextUpdate. A root's CRL can run for a year.
-    /// </summary>
-    internal static readonly TimeSpan RefetchAfter = TimeSpan.FromHours(1);
+    private readonly CrlSource _source = new(client, fetchTimeout, clock);
 
     /// <summary>
-    /// The most CRLs kept. When it is reached, lapsed CRLs are dropped to make room. With none lapsed,
-    /// a verified CRL is used but not kept.
+    /// The most locations tried for one certificate: the first four it names. A certificate under an anchor
+    /// whose key is public could name hundreds. A check fetches a certificate's locations at once. A
+    /// revocation listed only at a later location is not seen.
     /// </summary>
-    internal const int MaxEntries = 256;
+    internal const int MaxUrls = 4;
 
-    private readonly ConcurrentDictionary<string, Kept> _kept = new(StringComparer.Ordinal);
-
-    private sealed record Kept(CrlDocument Crl, DateTimeOffset FetchedAt);
+    /// <summary>How long each fetch may take.</summary>
+    internal TimeSpan FetchTimeout => _source.FetchTimeout;
 
     /// <summary>
     /// The status of <paramref name="certificate"/>, which <paramref name="issuer"/> signed. When it is
     /// unknown, why.
     /// </summary>
+    /// <remarks>
+    /// CRLs kept from earlier checks answer first, without a fetch. Every one is read: one that lists the
+    /// certificate outweighs one that does not. Otherwise the locations not kept are fetched at once. A CRL
+    /// that lists the certificate answers as soon as it arrives. The other fetches then stop. Any other
+    /// answer waits for every location, so one that does not answer cannot hide one that lists it. When
+    /// <paramref name="wait"/> ends the wait, a CRL that did not list the certificate still answers. A fetch
+    /// still running then carries on unless <paramref name="caller"/> has ended too.
+    /// </remarks>
     internal async Task<(CrlAnswer Answer, string? Why)> CheckAsync(
-        X509Certificate2 certificate, X509Certificate2 issuer, CancellationToken ct)
+        X509Certificate2 certificate, X509Certificate2 issuer, CancellationToken wait, CancellationToken caller = default)
     {
-        var (urls, named) = CrlScope.DistributionPoints(certificate);
+        var (all, named) = CrlScope.DistributionPoints(certificate);
+        var urls = all.Take(MaxUrls).ToList();
         if (urls.Count == 0)
         {
             return (CrlAnswer.Unknown, named ? "its CRL distribution points name no HTTP location" : "it names no CRL");
         }
 
+        // Every kept CRL is read, so one that lists the certificate is not hidden by another that does not.
         string? why = null;
+        var keptClean = false;
+        var toFetch = new List<Uri>();
         foreach (var url in urls)
         {
-            var (crl, failed) = await CurrentCrlAsync(url, issuer, ct).ConfigureAwait(false);
+            if (_source.KeptCrl(url, issuer) is not { } kept)
+            {
+                toFetch.Add(url);
+                continue;
+            }
+
+            var (answer, outOfScope) = Judge(kept, certificate, url);
+            if (answer == CrlAnswer.Revoked)
+            {
+                return (answer, null);
+            }
+
+            if (answer == CrlAnswer.NotRevoked)
+            {
+                keptClean = true;
+            }
+            else
+            {
+                why = outOfScope;
+            }
+        }
+
+        if (keptClean)
+        {
+            return (CrlAnswer.NotRevoked, null);
+        }
+
+        // Every location is read before the wait is given up, so which of them answered does not depend on
+        // the order the certificate names them. An answer before then ends the fetches still running: only
+        // a wait that ran out leaves them to finish.
+        var early = CancellationTokenSource.CreateLinkedTokenSource(caller);
+        var pending = toFetch.ToDictionary(url => _source.CurrentAsync(url, issuer, wait, early.Token), url => url);
+        var notRevoked = false;
+        var givenUp = false;
+        while (pending.Count > 0)
+        {
+            var done = await Task.WhenAny(pending.Keys).ConfigureAwait(false);
+            var url = pending[done];
+            pending.Remove(done);
+            CrlDocument? crl;
+            string? failed;
+            try
+            {
+                (crl, failed) = await done.ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                givenUp = true;
+                continue;
+            }
+
             if (crl is null)
             {
                 why = failed;
                 continue;
             }
 
-            string? outOfScope;
-            try
+            var (answer, outOfScope) = Judge(crl, certificate, url);
+            if (answer == CrlAnswer.Revoked)
             {
-                outOfScope = CrlScope.OutOfScope(crl, certificate, url);
-            }
-            catch (CryptographicException)
-            {
-                // The certificate's basic constraints do not read; the platform reads them lazily.
-                outOfScope = $"the CRL at {url} cannot be scoped to this certificate";
+                await early.CancelAsync().ConfigureAwait(false);
+                return (answer, null);
             }
 
-            if (outOfScope is not null)
+            if (answer == CrlAnswer.NotRevoked)
+            {
+                notRevoked = true;
+            }
+            else
             {
                 why = outOfScope;
-                continue;
             }
+        }
 
-            return crl.RevokedSerials.Contains(Convert.ToHexString(certificate.SerialNumberBytes.Span))
-                ? (CrlAnswer.Revoked, null)
-                : (CrlAnswer.NotRevoked, null);
+        if (notRevoked)
+        {
+            return (CrlAnswer.NotRevoked, null);
+        }
+
+        if (givenUp)
+        {
+            throw new OperationCanceledException(wait);
         }
 
         return (CrlAnswer.Unknown, why);
     }
 
-    private async Task<(CrlDocument? Crl, string? Why)> CurrentCrlAsync(Uri url, X509Certificate2 issuer, CancellationToken ct)
+    // What one CRL says about the certificate. Unknown, with why, when the CRL does not cover it.
+    private static (CrlAnswer Answer, string? Why) Judge(CrlDocument crl, X509Certificate2 certificate, Uri url)
     {
-        // Keyed by the whole issuer certificate too, not only its key: the CRL was verified against its
-        // name and key usage as well. A certificate reissued under another name with the same key must be
-        // checked again.
-        var key = $"{url.AbsoluteUri} {Convert.ToHexString(SHA256.HashData(issuer.RawData))}";
-        var now = clock.GetUtcNow();
-        _kept.TryGetValue(key, out var kept);
-        if (kept is not null && kept.FetchedAt + RefetchAfter > now && CrlVerification.Unexpired(kept.Crl, now))
-        {
-            return (kept.Crl, null);
-        }
-
-        var (fetched, why) = await FetchAsync(url, issuer, ct).ConfigureAwait(false);
-        if (fetched is null)
-        {
-            // A fetch that failed leaves a kept CRL in use until its own nextUpdate.
-            return kept is not null && CrlVerification.Unexpired(kept.Crl, now) ? (kept.Crl, null) : (null, why);
-        }
-
-        if (!_kept.ContainsKey(key) && _kept.Count >= MaxEntries)
-        {
-            foreach (var lapsed in _kept.Where(e => !CrlVerification.Unexpired(e.Value.Crl, now)).ToList())
-            {
-                _kept.TryRemove(lapsed);
-            }
-
-            if (_kept.Count >= MaxEntries)
-            {
-                return (fetched, null);
-            }
-        }
-
-        // An older CRL never replaces a newer one that is still current. Anyone on a plain-HTTP path can
-        // replay a CRL from before a revocation that has not yet lapsed, and time its answer so that a
-        // check running alongside keeps the newer one first. So the comparison and the write are one
-        // step, against whatever is kept at that moment, and the answer is whichever CRL won.
-        var winner = _kept.AddOrUpdate(
-            key,
-            _ => new Kept(fetched, now),
-            (_, existing) => CrlVerification.Unexpired(existing.Crl, now) && fetched.ThisUpdate < existing.Crl.ThisUpdate
-                ? existing
-                : new Kept(fetched, now));
-        return (winner.Crl, null);
-    }
-
-    private async Task<(CrlDocument? Crl, string Why)> FetchAsync(Uri url, X509Certificate2 issuer, CancellationToken ct)
-    {
-        byte[] body;
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        deadline.CancelAfter(fetchTimeout);
+        string? outOfScope;
         try
         {
-            body = await OutboundFetch.GetBoundedAsync(
-                client, url, "application/pkix-crl", "CRL", OutboundFetch.MaxCrlBytes, deadline.Token).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-        {
-            return (null, $"the CRL at {url} did not arrive within {fetchTimeout.TotalSeconds} seconds");
-        }
-        catch (HttpRequestException e)
-        {
-            return (null, $"the CRL at {url} could not be fetched: {e.Message}");
-        }
-
-        CrlDocument crl;
-        try
-        {
-            crl = CrlDocument.Read(CrlVerification.Der(body));
-        }
-        catch (AsnContentException)
-        {
-            return (null, $"the document at {url} is not a CRL");
-        }
-
-        string? refused;
-        try
-        {
-            refused = CrlVerification.Unverified(crl, issuer, clock.GetUtcNow());
+            outOfScope = CrlScope.OutOfScope(crl, certificate, url);
         }
         catch (CryptographicException)
         {
-            // The issuer's key usage does not read; the platform reads it lazily.
-            refused = "cannot be checked against its issuer's certificate";
+            // The certificate's basic constraints do not read; the platform reads them lazily.
+            outOfScope = $"the CRL at {url} cannot be scoped to this certificate";
         }
 
-        return refused is null ? (crl, string.Empty) : (null, $"the CRL at {url} {refused}");
+        if (outOfScope is not null)
+        {
+            return (CrlAnswer.Unknown, outOfScope);
+        }
+
+        return crl.RevokedSerials.Contains(Convert.ToHexString(certificate.SerialNumberBytes.Span))
+            ? (CrlAnswer.Revoked, null)
+            : (CrlAnswer.NotRevoked, null);
     }
 }
