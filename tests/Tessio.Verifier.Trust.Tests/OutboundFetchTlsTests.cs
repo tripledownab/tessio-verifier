@@ -23,28 +23,44 @@ public sealed class OutboundFetchTlsTests : IDisposable
     [Fact]
     public async Task The_handshake_fetches_nothing_a_server_certificate_names()
     {
-        using var leaf = LeafNamingLoopbackUrls();
-        _ = Task.Run(() => ServeTlsAsync(leaf));
+        var (leaf, ca) = LeafNamingLoopbackUrls();
+        using (leaf)
+        using (ca)
+        {
+            _ = Task.Run(() => ServeTlsAsync(leaf, ca));
+            var url = new Uri($"https://localhost:{((IPEndPoint)_tls.LocalEndpoint).Port}/");
 
-        // The connect check is replaced only so the request reaches this loopback server. What the
-        // platform would fetch during the handshake never passes through that check anyway.
-        using var client = new HttpClient(OutboundFetch.CreateHandler(ConnectToLoopbackAsync));
-        var port = ((IPEndPoint)_tls.LocalEndpoint).Port;
+            // The connect check is replaced only so the request reaches this loopback server. What the
+            // platform would fetch during the handshake never passes through that check anyway.
+            using (var client = new HttpClient(OutboundFetch.CreateHandler(ConnectToLoopbackAsync)))
+            {
+                await Assert.ThrowsAsync<HttpRequestException>(() => client.GetAsync(url));
+            }
 
-        await Assert.ThrowsAsync<HttpRequestException>(() => client.GetAsync(new Uri($"https://localhost:{port}/")));
-        await Task.Delay(TimeSpan.FromMilliseconds(500));
+            await Task.Delay(TimeSpan.FromMilliseconds(500));
+            Assert.Empty(_named.Requested);
 
-        Assert.Empty(_named.Requested);
+            // THE CONTROL. A client with the platform's defaults, against the same server, does ask for
+            // the issuer. Without this the assertion above would also pass if the server sent its CA, or
+            // if nothing on this platform fetched at all.
+            using (var plain = new HttpClient(new SocketsHttpHandler { ConnectCallback = ConnectToLoopbackAsync }))
+            {
+                await Assert.ThrowsAsync<HttpRequestException>(() => plain.GetAsync(url));
+            }
+
+            await Task.Delay(TimeSpan.FromMilliseconds(500));
+            Assert.Contains("issuer.cer", _named.Requested);
+        }
     }
 
-    // A leaf for localhost whose issuer is nowhere the client can find it. Its Authority Information
-    // Access and CRL Distribution Points name the counting server.
-    private X509Certificate2 LeafNamingLoopbackUrls()
+    // A leaf for localhost and the CA that issued it. The leaf's Authority Information Access and CRL
+    // Distribution Points name the counting server.
+    private (X509Certificate2 Leaf, X509Certificate2 Ca) LeafNamingLoopbackUrls()
     {
         using var caKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         var caRequest = new CertificateRequest("CN=TLS Test Issuing CA", caKey, HashAlgorithmName.SHA256);
         caRequest.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
-        using var ca = caRequest.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddYears(1));
+        var ca = caRequest.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddYears(1));
 
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         var request = new CertificateRequest("CN=localhost", key, HashAlgorithmName.SHA256);
@@ -61,14 +77,18 @@ public sealed class OutboundFetchTlsTests : IDisposable
         // Exported and loaded again, because a server certificate's key must be one the platform can use
         // for the handshake, which an ephemeral key on Linux is not.
 #if NET9_0_OR_GREATER
-        return X509CertificateLoader.LoadPkcs12(withKey.Export(X509ContentType.Pfx), null);
+        return (X509CertificateLoader.LoadPkcs12(withKey.Export(X509ContentType.Pfx), null), ca);
 #else
-        return new X509Certificate2(withKey.Export(X509ContentType.Pfx));
+        return (new X509Certificate2(withKey.Export(X509ContentType.Pfx)), ca);
 #endif
     }
 
-    private async Task ServeTlsAsync(X509Certificate2 certificate)
+    // The server holds its CA, so completing its own chain needs no download: on Windows the TLS stack
+    // builds the server's chain itself and would otherwise fetch the issuer the leaf names, which this
+    // test would count as the client's. A server does not send its root, so the client still lacks it.
+    private async Task ServeTlsAsync(X509Certificate2 certificate, X509Certificate2 ca)
     {
+        var context = SslStreamCertificateContext.Create(certificate, [ca], offline: true);
         while (!_stop.IsCancellationRequested)
         {
             TcpClient connection;
@@ -86,12 +106,7 @@ public sealed class OutboundFetchTlsTests : IDisposable
             {
                 try
                 {
-                    // Offline, so the counting server hears only the client: a server completes its own
-                    // chain for the handshake and would otherwise fetch the issuer the leaf names.
-                    await tls.AuthenticateAsServerAsync(new SslServerAuthenticationOptions
-                    {
-                        ServerCertificateContext = SslStreamCertificateContext.Create(certificate, null, offline: true),
-                    });
+                    await tls.AuthenticateAsServerAsync(new SslServerAuthenticationOptions { ServerCertificateContext = context });
                 }
                 catch (Exception e) when (e is IOException or AuthenticationException)
                 {
