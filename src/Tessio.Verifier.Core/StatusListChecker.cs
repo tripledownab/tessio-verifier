@@ -25,6 +25,13 @@ internal sealed class StatusListChecker
 {
     private const string StatusListTyp = "statuslist+jwt";
 
+    /// <summary>
+    /// The largest status list token read: the size the JWT handler that validates it will accept.
+    /// The draft sets no limit (-20 §13.4), but a larger token would be read whole only to be refused
+    /// by that handler, with a message about the signature rather than the size.
+    /// </summary>
+    internal const long MaxTokenBytes = TokenValidationParameters.DefaultMaximumTokenSizeInBytes;
+
     /// <summary>A validated, decompressed status list, keyed by the uri it was fetched from.</summary>
     /// <remarks>
     /// It carries NO credential issuer. What validation established is that this token is authentic,
@@ -130,7 +137,7 @@ internal sealed class StatusListChecker
             // SPEC: §8.1: request the JWT representation.
             var body = await OutboundFetch.GetBoundedAsync(
                 _httpClient, statusUri, "application/statuslist+jwt", "status list token",
-                OutboundFetch.MaxStatusListTokenBytes, ct).ConfigureAwait(false);
+                StatusListChecker.MaxTokenBytes, ct).ConfigureAwait(false);
             statusListJwt = Encoding.UTF8.GetString(body);
         }
         catch (Exception e) when (e is HttpRequestException or TaskCanceledException or InvalidOperationException or UriFormatException)

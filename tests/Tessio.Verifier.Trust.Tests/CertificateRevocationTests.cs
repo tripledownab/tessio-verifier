@@ -1,10 +1,6 @@
-using System.Collections.Concurrent;
-using System.Net;
-using System.Net.Sockets;
 using System.Numerics;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
-using System.Text;
 
 namespace Tessio.Verifier.Trust.Tests;
 
@@ -13,33 +9,24 @@ namespace Tessio.Verifier.Trust.Tests;
 /// </summary>
 /// <remarks>
 /// What belongs here: what <see cref="CertificateRevocationPolicy"/> changes about a verdict and which
-/// URLs it lets the platform fetch.
+/// URLs it fetches. What makes a CRL an answer is in <c>CrlCheckerTests</c>.
 /// <para>
-/// The platform keeps the CRLs it fetches in a cache that outlives the test run, found by the issuer's
-/// name and the URL rather than by the key. The listener's port is reused across runs, so with fixed
-/// names a test could be answered by a CRL another test cached, signed by another key. Every test
-/// therefore names its certificate authorities uniquely.
+/// The default client refuses loopback, so every test but the one about that passes
+/// <see cref="Loopback"/>, a plain client.
 /// </para>
 /// </remarks>
 public sealed class CertificateRevocationTests : IDisposable
 {
     private const string Issuer = "https://issuer.example";
 
+    private static readonly HttpClient Loopback = new();
+
     private readonly ECDsa _rootKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
     private readonly ECDsa _intermediateKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
     private readonly ECDsa _leafKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-    private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
-    private readonly CancellationTokenSource _stop = new();
-    private readonly ConcurrentDictionary<string, byte[]> _served = new();
-    private readonly ConcurrentQueue<string> _requested = new();
+    private readonly CrlServer _server = new();
 
-    public CertificateRevocationTests()
-    {
-        _listener.Start();
-        _ = Task.Run(ServeAsync);
-    }
-
-    private string Url(string path) => $"http://127.0.0.1:{((IPEndPoint)_listener.LocalEndpoint).Port}/{path}";
+    private string Url(string path) => _server.Url(path);
 
     [Fact]
     public async Task Without_a_policy_a_revoked_leaf_is_trusted_and_nothing_is_fetched()
@@ -51,7 +38,7 @@ public sealed class CertificateRevocationTests : IDisposable
             .ResolveAsync(Issuer, pki.Presented);
 
         Assert.True(status.Trusted, status.Reason);
-        Assert.Empty(_requested);
+        Assert.Empty(_server.Requested);
     }
 
     [Fact]
@@ -63,8 +50,43 @@ public sealed class CertificateRevocationTests : IDisposable
         var status = await Resolver(pki, required: true).ResolveAsync(Issuer, pki.Presented);
 
         Assert.True(status.Trusted, status.Reason);
-        Assert.Contains("root.crl", _requested);
-        Assert.Contains("intermediate.crl", _requested);
+        Assert.Contains("root.crl", _server.Requested);
+        Assert.Contains("intermediate.crl", _server.Requested);
+    }
+
+    [Fact]
+    public async Task Without_a_client_a_crl_on_an_internal_address_is_never_asked()
+    {
+        // The case this guard exists for: a certificate under a trusted anchor names a CRL on an address
+        // inside the network. The library's own client refuses it before connecting, so the listener
+        // hears nothing. The status is unknown.
+        using var pki = Pki();
+        Serve(pki);
+        var resolver = new StaticTrustListResolver([Issuer], "static", [pki.Root], null,
+            new CertificateRevocationPolicy { AnchorsRequiringStatus = [pki.Root], FetchTimeout = TimeSpan.FromSeconds(2) });
+
+        var status = await resolver.ResolveAsync(Issuer, pki.Presented);
+        await Task.Delay(TimeSpan.FromMilliseconds(300));
+
+        Assert.False(status.Trusted);
+        Assert.Contains("could not be established", status.Reason, StringComparison.Ordinal);
+        Assert.Contains("outside the public internet", status.Reason, StringComparison.Ordinal);
+        Assert.Empty(_server.Requested);
+    }
+
+    [Fact]
+    public async Task A_crl_that_verified_is_reused_rather_than_fetched_again()
+    {
+        using var pki = Pki();
+        Serve(pki);
+        var resolver = Resolver(pki, required: true);
+
+        Assert.True((await resolver.ResolveAsync(Issuer, pki.Presented)).Trusted);
+        var fetched = _server.Requested.Count;
+        Assert.True((await resolver.ResolveAsync(Issuer, pki.Presented)).Trusted);
+
+        Assert.Equal(2, fetched);
+        Assert.Equal(fetched, _server.Requested.Count);
     }
 
     [Theory]
@@ -103,7 +125,7 @@ public sealed class CertificateRevocationTests : IDisposable
 
         Assert.False(status.Trusted);
         Assert.Contains("could not be established", status.Reason, StringComparison.Ordinal);
-        Assert.NotEmpty(_requested);
+        Assert.NotEmpty(_server.Requested);
     }
 
     [Fact]
@@ -114,7 +136,7 @@ public sealed class CertificateRevocationTests : IDisposable
         var status = await Resolver(pki, required: false).ResolveAsync(Issuer, pki.Presented);
 
         Assert.True(status.Trusted, status.Reason);
-        Assert.NotEmpty(_requested);
+        Assert.NotEmpty(_server.Requested);
     }
 
     [Theory]
@@ -122,13 +144,13 @@ public sealed class CertificateRevocationTests : IDisposable
     [InlineData(false, true)]
     public async Task A_chain_naming_no_crl_has_no_established_status(bool required, bool trusted)
     {
-        // A certificate without a CRL Distribution Point gives the platform nothing to check against.
+        // A certificate without a CRL Distribution Point gives nothing to check against.
         using var pki = Pki(withCrlUrls: false);
 
         var status = await Resolver(pki, required).ResolveAsync(Issuer, pki.Presented);
 
         Assert.Equal(trusted, status.Trusted);
-        Assert.Empty(_requested);
+        Assert.Empty(_server.Requested);
     }
 
     [Theory]
@@ -142,7 +164,7 @@ public sealed class CertificateRevocationTests : IDisposable
         var status = await Resolver(pki, required).ResolveAsync(Issuer, pki.Presented);
 
         Assert.Equal(trusted, status.Trusted);
-        Assert.NotEmpty(_requested);
+        Assert.NotEmpty(_server.Requested);
     }
 
     [Theory]
@@ -158,7 +180,7 @@ public sealed class CertificateRevocationTests : IDisposable
         using var impostorKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         using var impostor = CaRequest(pki.Intermediate.Subject, impostorKey)
             .CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-60), DateTimeOffset.UtcNow.AddYears(1));
-        _served["intermediate.crl"] = Crl(impostor, null);
+        _server.Served["intermediate.crl"] = Crl(impostor, null);
 
         var status = await Resolver(pki, required).ResolveAsync(Issuer, pki.Presented);
 
@@ -168,9 +190,9 @@ public sealed class CertificateRevocationTests : IDisposable
     [Fact]
     public async Task A_chain_refused_for_another_reason_makes_no_request()
     {
-        // The chain reaches the anchor, but its leaf has expired. A platform build with online revocation
-        // fetches CRLs for such a chain, so revocation is checked only on one that has already passed
-        // every other check. Until then, its URLs may be whatever its presenter chose.
+        // The chain reaches the anchor, but its leaf has expired. Revocation is checked only on a chain
+        // that has already passed every other check. Until then, its URLs may be whatever its presenter
+        // chose.
         using var pki = Pki(leafExpired: true);
         Serve(pki);
 
@@ -178,7 +200,7 @@ public sealed class CertificateRevocationTests : IDisposable
         await Task.Delay(TimeSpan.FromMilliseconds(500));
 
         Assert.False(status.Trusted);
-        Assert.Empty(_requested);
+        Assert.Empty(_server.Requested);
     }
 
     [Fact]
@@ -191,7 +213,7 @@ public sealed class CertificateRevocationTests : IDisposable
         using var strictRoot = CaRequest($"CN=Strict Root {Guid.NewGuid():N}", strictKey)
             .CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddYears(1));
         var resolver = new StaticTrustListResolver([Issuer], "static", [pki.Root, strictRoot], null,
-            new CertificateRevocationPolicy { AnchorsRequiringStatus = [strictRoot], FetchTimeout = TimeSpan.FromSeconds(2) });
+            new CertificateRevocationPolicy { AnchorsRequiringStatus = [strictRoot], FetchTimeout = TimeSpan.FromSeconds(2), HttpClient = Loopback });
 
         var status = await resolver.ResolveAsync(Issuer, pki.Presented);
 
@@ -204,7 +226,7 @@ public sealed class CertificateRevocationTests : IDisposable
         using var pki = Pki();
         using var sameRoot = Copy(pki.Root);
         var resolver = new StaticTrustListResolver([Issuer], "static", [pki.Root], null,
-            new CertificateRevocationPolicy { AnchorsRequiringStatus = [sameRoot], FetchTimeout = TimeSpan.FromSeconds(2) });
+            new CertificateRevocationPolicy { AnchorsRequiringStatus = [sameRoot], FetchTimeout = TimeSpan.FromSeconds(2), HttpClient = Loopback });
 
         var status = await resolver.ResolveAsync(Issuer, pki.Presented);
 
@@ -243,9 +265,8 @@ public sealed class CertificateRevocationTests : IDisposable
     [InlineData(0)]
     [InlineData(-1)]
     [InlineData(61)]
-    public void A_fetch_timeout_outside_what_the_platform_honours_is_refused(int seconds)
+    public void A_fetch_timeout_of_zero_or_over_a_minute_is_refused(int seconds)
     {
-        // The platform reads zero as its own default. It caps any value at one minute.
         Assert.Throws<ArgumentOutOfRangeException>(() => new StaticTrustListResolver([Issuer], "static", [], null,
             new CertificateRevocationPolicy { FetchTimeout = TimeSpan.FromSeconds(seconds) }));
     }
@@ -262,13 +283,14 @@ public sealed class CertificateRevocationTests : IDisposable
         {
             AnchorsRequiringStatus = required ? [pki.Root] : [],
             FetchTimeout = TimeSpan.FromSeconds(2),
+            HttpClient = Loopback,
         });
 
     // Serves a CRL for each CA, listing what the test revokes.
     private void Serve(TestPki pki, bool revokeLeaf = false, bool revokeIntermediate = false, bool lapsed = false)
     {
-        _served["root.crl"] = Crl(pki.Root, revokeIntermediate ? pki.Intermediate : null, lapsed);
-        _served["intermediate.crl"] = Crl(pki.Intermediate, revokeLeaf ? pki.Leaf : null, lapsed);
+        _server.Served["root.crl"] = Crl(pki.Root, revokeIntermediate ? pki.Intermediate : null, lapsed);
+        _server.Served["intermediate.crl"] = Crl(pki.Intermediate, revokeLeaf ? pki.Leaf : null, lapsed);
     }
 
     private static byte[] Crl(X509Certificate2 issuer, X509Certificate2? revoked, bool lapsed = false)
@@ -328,44 +350,9 @@ public sealed class CertificateRevocationTests : IDisposable
         return new TestPki(root, intermediate, leaf);
     }
 
-    private async Task ServeAsync()
-    {
-        while (!_stop.IsCancellationRequested)
-        {
-            TcpClient client;
-            try
-            {
-                client = await _listener.AcceptTcpClientAsync(_stop.Token);
-            }
-            catch (Exception e) when (e is OperationCanceledException or ObjectDisposedException)
-            {
-                return;
-            }
-
-            using (client)
-            {
-                var stream = client.GetStream();
-                using var reader = new StreamReader(stream, Encoding.ASCII, leaveOpen: true);
-                var path = ((await reader.ReadLineAsync())?.Split(' ') is [_, var target, ..] ? target : "/").TrimStart('/');
-                _requested.Enqueue(path);
-                var body = _served.TryGetValue(path, out var crl) ? crl : null;
-                var head = body is null
-                    ? "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-                    : $"HTTP/1.1 200 OK\r\nContent-Type: application/pkix-crl\r\nContent-Length: {body.Length}\r\nConnection: close\r\n\r\n";
-                await stream.WriteAsync(Encoding.ASCII.GetBytes(head));
-                if (body is not null)
-                {
-                    await stream.WriteAsync(body);
-                }
-            }
-        }
-    }
-
     public void Dispose()
     {
-        _stop.Cancel();
-        _listener.Stop();
-        _stop.Dispose();
+        _server.Dispose();
         _rootKey.Dispose();
         _intermediateKey.Dispose();
         _leafKey.Dispose();

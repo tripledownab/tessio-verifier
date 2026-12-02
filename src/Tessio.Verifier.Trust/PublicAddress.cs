@@ -5,7 +5,7 @@
 using System.Net;
 using System.Net.Sockets;
 
-namespace Tessio.Verifier.Core;
+namespace Tessio.Verifier.Trust;
 
 /// <summary>Whether an address is one an outbound fetch may reach.</summary>
 /// <remarks>

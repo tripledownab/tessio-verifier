@@ -2,6 +2,7 @@
 // to one is in OutboundFetchTests.
 
 using System.Net;
+using Tessio.Verifier.Trust;
 
 namespace Tessio.Verifier.Core.Tests;
 

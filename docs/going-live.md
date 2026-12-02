@@ -501,7 +501,9 @@ new StaticTrustListResolver(issuers, trustAnchors: [rootCertificate], clock: clo
 every certificate in a chain that anchored is checked against the CRL its CRL Distribution Point names.
 The anchor itself is not checked, since nothing above it can revoke it. A certificate a CRL lists as
 revoked is refused under every anchor. When a status cannot be established, because a CRL cannot be
-fetched, does not verify, has lapsed or is not named at all, the chain is refused only if it anchors on
+fetched, does not verify, is not current, is not named at all or uses something this library does not
+process (a delta or indirect CRL, one covering only some reasons, an unrecognised critical extension, a
+signature other than ECDSA or RSA PKCS#1 v1.5 over SHA-2), the chain is refused only if it anchors on
 one of `AnchorsRequiringStatus`; under any other anchor it passes as before. Name the roots of
 certificate authorities whose terms require relying parties to check status. The resolver refuses to be
 built when one of them is not self-signed or not among its anchors, because a chain always ends on a
@@ -509,17 +511,32 @@ root and the requirement would otherwise be dropped without a word. Many test an
 no CRL or one that does not answer. Requiring status everywhere would refuse every credential they issue.
 A pinned certificate builds no chain and is never checked; remove it from the anchors to withdraw it.
 
-The chain is built first with no network access. Only a chain that has passed every other check is built
-again with online revocation checking, so the URLs fetched are those named by certificates your anchor
-vouches for. Where a CRL gives no answer, the platform may also ask an OCSP responder the certificate
-names. Issuer certificates are still never downloaded.
+The chain is built with no network access. Only a chain that has passed every other check has its CRLs
+fetched, so the URLs fetched are those named by certificates your anchor vouches for. The library fetches
+them itself, over HTTP or HTTPS, under the same rules as a status list: with its own client it refuses
+any address outside the public internet, redirects and proxies. It reads a bounded size. The platform's
+chain builder is never asked to fetch. OCSP is not used. Issuer certificates are never downloaded.
+An anchor whose private key is public, such as a test suite's root, still lets whoever signs under it
+choose which public hosts are asked, so keep such anchors off any host that matters.
 
-The second build blocks while it fetches. Each CRL or OCSP fetch may take up to `FetchTimeout` (five
-seconds unless you set it; it must be more than zero and at most one minute), so a chain with several
-can block for several times that. The platform caches successful fetches in files under the process's
-home directory, but not failures: a certificate authority that does not answer costs the timeout on
-every check. A `clock:` set in the past governs the certificates' validity windows, not which CRL is
-read, so a replayed presentation is judged against the CRLs as published now.
+Each CRL fetch may take up to `FetchTimeout` (five seconds unless you set it; it must be more than zero
+and at most one minute; the library's ten second limit on any single request also applies). Every
+URL a certificate names is tried in turn until one answers, certificate by certificate, so a check can
+wait for several. A CRL that verified is reused for an hour or until its nextUpdate, whichever comes
+first. It stays in use past the hour while fetching it again fails. An older CRL fetched later does
+not replace it. A fetch that failed is not remembered: a certificate authority that does not answer
+costs the timeout on every check. Each resolver keeps up to 256 CRLs, so build it once, not per
+request. When it is full, lapsed CRLs make room; with none lapsed, a CRL is used but not kept.
+
+The checks are stricter than RFC 5280 section 6.3.3 allows in three places, each giving an unknown
+status rather than a wrong one. Names are compared by their encoding, which section 4.1.2.6 makes the
+same for a conforming CA. Only the CRL at the URL fetched counts. And a CRL must be signed by the key of
+the certificate's own issuer, so a CA that signs CRLs with a separate key gives no status.
+
+To fetch through a proxy, pass your own `HttpClient`;
+it keeps the size bound and the timeout but not the address, redirect, proxy and handshake rules. A `clock:` set
+in the past governs the certificates' validity windows, not which CRL is read, so a replayed
+presentation is judged against the CRLs current now.
 
 ```csharp
 new StaticTrustListResolver(issuers, "my-trust-list", [rootCertificate, strictRoot], clock,
@@ -843,7 +860,7 @@ builder.Services.AddSingleton(sp => new MdocVerifier(
 
 Verification results carry stable error codes (`nonce_mismatch`, `untrusted_issuer`, `credential_revoked` and so on) in `VerificationResult.Errors`, so your application logic and your logs can branch on codes rather than messages.
 
-**What a credential can make the verifier fetch, and the limits on it.** An SD-JWT VC can make the verifier fetch its issuer's JWT VC Issuer Metadata and the `jwks_uri` that metadata names, its status list, and the status list signer's metadata and key set. An mdoc can make it fetch the MSO revocation lists its `status` element references. With `ResolveX5u` on, either format can also make it fetch the signing certificate its `x5u` names. Each of those must be HTTPS and is read only up to a size limit, and each has its own deadline, so a credential that causes several waits on them in sequence. A status list is also limited in size once decompressed. The values, and the reason for each, are the constants at the top of `src/Tessio.Verifier.Core/OutboundFetch.cs`, and for an `x5u` resource of `src/Tessio.Verifier.Core/CertificateUrlFetcher.cs`. The verifier's default client also refuses a host that resolves outside the public internet, does not follow redirects and ignores the process proxy, because through a proxy the address check would see only the proxy. The check runs inside the connection, which then connects to exactly the addresses checked, so a DNS answer that changes between the check and the connection cannot slip past. An issuer whose metadata redirects therefore fails with `issuer_key_unresolvable`, and a status list that redirects fails with `status_unresolvable`. If you pass your own `HttpClient`, the deadline and the size limits still apply, but the address check, the redirect refusal and the proxy refusal do not, so give it a handler that enforces them. SD-JWT VC draft -13 section 10.1 requires the address check, a time bound and a size bound for the issuer metadata endpoint. Applying them to every fetch a credential causes, and refusing redirects, are this library's choices.
+**What a credential can make the verifier fetch and the limits on it.** An SD-JWT VC can make the verifier fetch its issuer's JWT VC Issuer Metadata and the `jwks_uri` that metadata names, its status list, and the status list signer's metadata and key set. An mdoc can make it fetch the MSO revocation lists its `status` element references. With `ResolveX5u` on, either format can also make it fetch the signing certificate its `x5u` names. Each of those must be HTTPS and is read only up to a size limit, and each has its own deadline, so a credential that causes several waits on them in sequence. A status list is also limited in size once decompressed. The values, and the reason for each, are the constants at the top of `src/Tessio.Verifier.Trust/OutboundFetch.cs`, for a status list token of `src/Tessio.Verifier.Core/StatusListChecker.cs`, and for an `x5u` resource of `src/Tessio.Verifier.Core/CertificateUrlFetcher.cs`. With a `CertificateRevocationPolicy`, a credential's chain can also make the resolver fetch the CRLs its certificates name, through the same client (see above). The verifier's default client also refuses a host that resolves outside the public internet, does not follow redirects and ignores the process proxy, because through a proxy the address check would see only the proxy. The check runs inside the connection, which then connects to exactly the addresses checked, so a DNS answer that changes between the check and the connection cannot slip past. Its TLS handshake fetches nothing either: the platform would otherwise download an issuer certificate or check revocation online at URLs the server's certificate names, outside the address check. So a host that does not send its intermediate certificate is reached only if that intermediate is already in the process's own intermediate store (on Linux, one a .NET process running as the same user saved earlier); `curl` refuses such a host too. An issuer whose metadata redirects therefore fails with `issuer_key_unresolvable`, and a status list that redirects fails with `status_unresolvable`. If you pass your own `HttpClient`, the deadline and the size limits still apply, but the address check, the redirect refusal, the proxy refusal and the handshake rule do not, so give it a handler that enforces them. SD-JWT VC draft -13 section 10.1 requires the address check, a time bound and a size bound for the issuer metadata endpoint. Applying them to every fetch a credential causes, and refusing redirects, are this library's choices.
 
 `VerificationResult.CredentialType` reports what was **presented**: the `vct` for SD-JWT VC, the `docType`
 for mdoc. You already know what you asked for, so this only earns its place once a request names several

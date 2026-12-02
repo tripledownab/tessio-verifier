@@ -1,16 +1,19 @@
 // What belongs here: the rules every HTTP request a credential can cause must follow, and the default
 // client that enforces them. A credential names the hosts we fetch from (its iss, the jwks_uri its
-// metadata names, its status list uri), so each of those is a request an attacker may have aimed.
+// metadata names, its status list uri, the CRLs its certificates name), so each of those is a request
+// an attacker may have aimed. It lives in this package, the lowest one, so every package fetches
+// through the one guard.
 
 using System.Net;
 using System.Net.Http.Headers;
+using System.Net.Security;
 using System.Net.Sockets;
-using Microsoft.IdentityModel.Tokens;
+using System.Security.Cryptography.X509Certificates;
 
-namespace Tessio.Verifier.Core;
+namespace Tessio.Verifier.Trust;
 
 /// <summary>
-/// Outbound fetches for issuer metadata, issuer key sets and status lists.
+/// Outbound fetches for issuer metadata, issuer key sets, status lists and CRLs.
 /// </summary>
 /// <remarks>
 /// SPEC: draft-ietf-oauth-sd-jwt-vc-13 §10.1 requires the verifier to "validate the URL to ensure that it
@@ -22,7 +25,8 @@ namespace Tessio.Verifier.Core;
 /// the URL. Checking a name and then connecting by name is a race: the name can resolve to a public
 /// address when checked and a private one when connected. The deadline and the size bounds are
 /// enforced by the readers here, so they hold for a client a caller supplies. The address check, the
-/// redirect refusal and the proxy refusal live in the handler, so they hold only for the default client.
+/// redirect refusal, the proxy refusal and the handshake's refusal to fetch live in the handler, so they
+/// hold only for the default client.
 /// </para>
 /// </remarks>
 internal static class OutboundFetch
@@ -34,11 +38,10 @@ internal static class OutboundFetch
     internal const long MaxMetadataBytes = 1L << 20;
 
     /// <summary>
-    /// The largest status list token read: the size the JWT handler that validates it will accept.
-    /// The draft sets no limit (-20 §13.4), but a larger token would be read whole only to be refused
-    /// by that handler, with a message about the signature rather than the size.
+    /// The largest CRL read. RFC 5280 sets no limit. A CA that issues document signers or a handful of
+    /// intermediates lists few certificates, so this leaves wide headroom for one that lists many.
     /// </summary>
-    internal const long MaxStatusListTokenBytes = TokenValidationParameters.DefaultMaximumTokenSizeInBytes;
+    internal const long MaxCrlBytes = 4L << 20;
 
     /// <summary>
     /// The largest MSO revocation list read. No token handler bounds a CWT, and the draft sets no limit
@@ -90,16 +93,37 @@ internal static class OutboundFetch
     /// A redirect therefore surfaces as a non-success status, and the fetch fails closed.
     /// </summary>
     /// <remarks>
+    /// <para>
     /// The process proxy is ignored. Through a proxy the connect check sees only the proxy's address,
     /// and the proxy then connects wherever the URL says, so honouring HTTPS_PROXY would switch the
     /// address check off without a word. A deployment that must use a proxy supplies its own client.
+    /// </para>
+    /// <para>
+    /// <b>The TLS handshake fetches nothing either.</b> By default the platform completes a server's
+    /// certificate chain by downloading the issuer a certificate names. It also checks revocation online.
+    /// Both use its own HTTP, outside the connect check. The server's certificate chooses those URLs. So
+    /// the chain is built from what the server sent, the system's roots and the intermediates the
+    /// platform already holds (on Linux, the user's store, where a .NET client that did download one
+    /// saves it). A server that leaves out an intermediate held nowhere fails, as it does for curl.
+    /// </para>
     /// </remarks>
-    internal static SocketsHttpHandler CreateHandler() => new()
+    /// <param name="connect">Replaces the connect check, for tests that must reach a loopback server.</param>
+    internal static SocketsHttpHandler CreateHandler(
+        Func<SocketsHttpConnectionContext, CancellationToken, ValueTask<Stream>>? connect = null) => new()
     {
         PooledConnectionLifetime = PooledConnectionLifetime,
-        ConnectCallback = ConnectCheckedAsync,
+        ConnectCallback = connect ?? ConnectCheckedAsync,
         AllowAutoRedirect = false,
         UseProxy = false,
+        SslOptions = new SslClientAuthenticationOptions
+        {
+            CertificateChainPolicy = new X509ChainPolicy
+            {
+                TrustMode = X509ChainTrustMode.System,
+                DisableCertificateDownloads = true,
+                RevocationMode = X509RevocationMode.NoCheck,
+            },
+        },
     };
 
     /// <summary>
