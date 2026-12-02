@@ -12,18 +12,18 @@ namespace Tessio.Verifier.AspNetCore;
 /// </summary>
 internal static class SessionStartEndpoint
 {
-    public static async Task HandleAsync(HttpContext http, RoutePrefix prefix)
+    public static async Task HandleAsync(HttpContext http)
     {
         var options = http.RequestServices.GetRequiredService<IOptions<VerifierOptions>>().Value;
         var store = http.RequestServices.GetRequiredService<ISessionStore>();
         // Checked before a session is created, as CreateSessionAsync checks it, because the page needs it too.
-        if (!prefix.TryFor(http.Request, out var publicPrefix))
+        if (!RoutePrefix.TryFor(http, out var publicPrefix))
         {
             http.Response.StatusCode = StatusCodes.Status400BadRequest;
             return;
         }
 
-        var session = await CreateSessionAsync(http, prefix, WalletCallbackEndpoint.CallbackPath, store.CreateAsync).ConfigureAwait(false);
+        var session = await CreateSessionAsync(http, WalletCallbackEndpoint.CallbackPath, store.CreateAsync).ConfigureAwait(false);
         if (session is null)
         {
             http.Response.StatusCode = StatusCodes.Status400BadRequest;
@@ -67,11 +67,11 @@ internal static class SessionStartEndpoint
     /// (<see cref="RequestOrigin"/>). The caller answers that as a bad request.
     /// </returns>
     internal static async Task<VerificationSession?> CreateSessionAsync(
-        HttpContext http, RoutePrefix prefix, string callbackPath,
+        HttpContext http, string callbackPath,
         Func<PresentationRequestOptions, CancellationToken, Task<VerificationSession>> create)
     {
         var options = http.RequestServices.GetRequiredService<IOptions<VerifierOptions>>().Value;
-        if (!RequestOrigin.TryGet(http.Request, out var origin) || !prefix.TryFor(http.Request, out var publicPrefix))
+        if (!RequestOrigin.TryGet(http.Request, out var origin) || !RoutePrefix.TryFor(http, out var publicPrefix))
         {
             return null;
         }

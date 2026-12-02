@@ -41,8 +41,8 @@ internal static class SameDeviceEndpoints
     /// <summary>Maps the routes that mint and redeem a same-device request.</summary>
     public static void Map(IEndpointRouteBuilder endpoints, RoutePrefix prefix, JsonSerializerOptions serializerOptions)
     {
-        endpoints.MapPost($"{prefix.Template}/same-device", (HttpContext http) => CreateAsync(http, prefix, serializerOptions));
-        endpoints.MapPost($"{prefix.Template}/{{sessionId}}/redeem",
+        prefix.MapPost(endpoints, "/same-device", (HttpContext http) => CreateAsync(http, serializerOptions));
+        prefix.MapPost(endpoints, "/{sessionId}/redeem",
             (string sessionId, HttpContext http) => RedeemAsync(sessionId, http, serializerOptions));
     }
 
@@ -51,10 +51,10 @@ internal static class SameDeviceEndpoints
     /// <paramref name="offerRedemption"/> off it only shows the session, having nothing to redeem with.
     /// </summary>
     public static void MapReturnPage(IEndpointRouteBuilder endpoints, RoutePrefix prefix, bool offerRedemption) =>
-        endpoints.MapGet($"{prefix.Template}/{{sessionId}}/return",
-            (string sessionId, HttpContext http) => ReturnAsync(sessionId, http, prefix, offerRedemption));
+        prefix.MapGet(endpoints, "/{sessionId}/return",
+            (string sessionId, HttpContext http) => ReturnAsync(sessionId, http, offerRedemption));
 
-    private static async Task CreateAsync(HttpContext http, RoutePrefix prefix, JsonSerializerOptions serializerOptions)
+    private static async Task CreateAsync(HttpContext http, JsonSerializerOptions serializerOptions)
     {
         if (RefusedAsNotJson(http))
         {
@@ -67,7 +67,7 @@ internal static class SameDeviceEndpoints
         var store = (ISameDeviceSessionStore)http.RequestServices.GetRequiredService<ISessionStore>();
         var binding = SameDeviceSecrets.Hash(secret);
         var session = await SessionStartEndpoint.CreateSessionAsync(
-            http, prefix, SameDeviceRequests.CallbackPath, (options, ct) => store.CreateBoundAsync(options, binding, ct))
+            http, SameDeviceRequests.CallbackPath, (options, ct) => store.CreateBoundAsync(options, binding, ct))
             .ConfigureAwait(false);
         if (session is null)
         {
@@ -133,9 +133,9 @@ internal static class SameDeviceEndpoints
             .ConfigureAwait(false);
     }
 
-    private static async Task ReturnAsync(string sessionId, HttpContext http, RoutePrefix prefix, bool offerRedemption)
+    private static async Task ReturnAsync(string sessionId, HttpContext http, bool offerRedemption)
     {
-        if (!prefix.TryFor(http.Request, out var publicPrefix))
+        if (!RoutePrefix.TryFor(http, out var publicPrefix))
         {
             http.Response.StatusCode = StatusCodes.Status400BadRequest;
             return;

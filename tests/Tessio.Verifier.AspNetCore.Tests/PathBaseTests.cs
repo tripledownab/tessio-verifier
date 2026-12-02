@@ -47,7 +47,7 @@ public sealed class PathBaseTests
         await new StreamReader(answered.Response.Body).ReadToEndAsync();
 
     /// <summary>The claims of the unsigned demo request object inside <paramref name="walletUrl"/>.</summary>
-    private static JsonElement RequestClaims(string walletUrl)
+    internal static JsonElement RequestClaims(string walletUrl)
     {
         var requestObject = HttpUtility.ParseQueryString(new Uri(walletUrl).Query)["request"]!;
         using var claims = JsonDocument.Parse(WebEncoders.Base64UrlDecode(requestObject.Split('.')[1]));
@@ -86,7 +86,7 @@ public sealed class PathBaseTests
 
         Assert.Equal(StatusCodes.Status200OK, answered.Response.StatusCode);
         var redirect = new Uri((await JsonOf(answered)).GetProperty("redirect_uri").GetString()!);
-        Assert.StartsWith($"{PathBase}/verify/", redirect.AbsolutePath, StringComparison.Ordinal);
+        HandedOutAddresses.ReturnPathIsUnder($"{PathBase}/verify", redirect.AbsolutePath);
     }
 
     [Fact]
@@ -98,8 +98,8 @@ public sealed class PathBaseTests
 
         // The script's stream and same-device URLs and the status link, then the wallet's response_uri inside
         // the request the page shows.
-        Assert.Contains($"\"streamUrl\":\"{PathBase}/verify/", page, StringComparison.Ordinal);
-        Assert.Contains($"href=\"{PathBase}/verify/", page, StringComparison.Ordinal);
+        HandedOutAddresses.StreamUrlIsUnder($"{PathBase}/verify", page);
+        HandedOutAddresses.StatusLinkIsUnder($"{PathBase}/verify", page);
         Assert.DoesNotContain("\"/verify/", page, StringComparison.Ordinal);
         Assert.DoesNotContain("href=\"/verify/", page, StringComparison.Ordinal);
         var walletUrl = WebUtility.HtmlDecode(
@@ -173,18 +173,6 @@ public sealed class PathBaseTests
             new Uri(claims.GetProperty("response_uri").GetString()!).AbsolutePath);
     }
 
-    [Theory]
-    [InlineData("/", "")]
-    [InlineData("/x/", "/x")]
-    [InlineData("", "")]
-    public void UnderAnEmptyPrefix_ATrailingSlashIsDropped_SoNoAddressStartsWithTwo(string pathBase, string expected)
-    {
-        var context = new DefaultHttpContext();
-        context.Request.PathBase = new PathString(pathBase);
-
-        Assert.True(new RoutePrefix("").TryFor(context.Request, out var publicPrefix));
-        Assert.Equal(expected, publicPrefix);
-    }
 
     [Fact]
     public async Task MappedAtTheRoot_UnderAPathBaseOfSlash_NoAddressStartsWithTwoSlashes()
@@ -207,21 +195,24 @@ public sealed class PathBaseTests
 
         var page = await host.GetTestClient().GetStringAsync("/start");
 
-        Assert.Contains("\"streamUrl\":\"/", page, StringComparison.Ordinal);
-        Assert.DoesNotContain("\"streamUrl\":\"//", page, StringComparison.Ordinal);
-        Assert.DoesNotContain("href=\"//", page, StringComparison.Ordinal);
+        HandedOutAddresses.StreamUrlIsUnder("", page);
+        HandedOutAddresses.StatusLinkIsUnder("", page);
     }
 
     [Fact]
-    public void AConfiguredPrefixWithATrailingSlash_IsMappedWithoutIt()
+    public async Task AConfiguredPrefixWithATrailingSlash_IsMappedWithoutIt()
     {
-        var context = new DefaultHttpContext();
-        context.Request.PathBase = new PathString("/x");
+        // Built directly rather than through MapTessioVerifier, which trims the slash before the type sees it.
         var prefix = new RoutePrefix("/verify/");
+        using var host = new HostBuilder()
+            .ConfigureWebHost(web => web
+                .UseTestServer()
+                .ConfigureServices(services => services.AddRouting())
+                .Configure(app => app.UseRouting().UseEndpoints(e => prefix.MapGet(e, "/start",
+                    (HttpContext http) => RoutePrefix.TryFor(http, out var publicPrefix) ? publicPrefix : "refused"))))
+            .Start();
 
-        Assert.Equal("/verify", prefix.Template);
-        Assert.True(prefix.TryFor(context.Request, out var publicPrefix));
-        Assert.Equal("/x/verify", publicPrefix);
+        Assert.Equal("/verify", await host.GetTestClient().GetStringAsync("/verify/start"));
     }
 
     // The configured prefix is written into every address as the path base is, so it is held to the same rule.
@@ -259,7 +250,7 @@ public sealed class PathBaseTests
         var page = await TextOf(await SendAsync(
             host, "GET", $"/verify/{Uri.EscapeDataString(session.SessionId)}/return", "", []));
 
-        Assert.Contains($"\"streamUrl\":\"{PathBase}/verify/", page, StringComparison.Ordinal);
-        Assert.Contains($"\"redeemUrl\":\"{PathBase}/verify/", page, StringComparison.Ordinal);
+        HandedOutAddresses.StreamUrlIsUnder($"{PathBase}/verify", page);
+        HandedOutAddresses.RedeemUrlIsUnder($"{PathBase}/verify", page);
     }
 }

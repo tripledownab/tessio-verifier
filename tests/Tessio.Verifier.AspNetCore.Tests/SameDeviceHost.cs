@@ -30,7 +30,9 @@ internal sealed class SameDeviceHost : IAsyncDisposable
         TimeSpan? sessionLifetime = null,
         ILoggerProvider? logs = null,
         Func<IPresentationRequestBuilder, IPresentationRequestBuilder>? builder = null,
-        ReturnRedirect returnRedirect = ReturnRedirect.Always)
+        ReturnRedirect returnRedirect = ReturnRedirect.Always,
+        string? routeGroup = null,
+        string? routePrefix = null)
     {
         _host = new HostBuilder()
             .ConfigureWebHost(web => web
@@ -65,7 +67,8 @@ internal sealed class SameDeviceHost : IAsyncDisposable
                         options.ReturnRedirect = returnRedirect;
                     });
                 })
-                .Configure(app => app.UseRouting().UseEndpoints(e => e.MapTessioVerifier())))
+                .Configure(app => app.UseRouting().UseEndpoints(e =>
+                    (routeGroup is null ? e : e.MapGroup(routeGroup)).MapTessioVerifier(routePrefix))))
             .Start();
         Client = _host.GetTestClient();
     }

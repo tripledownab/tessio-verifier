@@ -17,7 +17,7 @@ internal static class WalletCallbackEndpoint
     /// </summary>
     public const string CallbackPath = "/callback";
 
-    public static async Task HandleAsync(HttpContext http, RoutePrefix prefix, JsonSerializerOptions serializerOptions)
+    public static async Task HandleAsync(HttpContext http, JsonSerializerOptions serializerOptions)
     {
         // Before anything is processed: the answer's redirect_uri is built from this origin, and a response
         // processed for a request the endpoint then cannot answer would leave the session changed and the wallet
@@ -28,9 +28,9 @@ internal static class WalletCallbackEndpoint
             return;
         }
 
-        if (!prefix.TryFor(http.Request, out var publicPrefix))
+        if (!RoutePrefix.TryFor(http, out var publicPrefix))
         {
-            await RefuseAsync(http, "The request's path base does not make a URI.", serializerOptions).ConfigureAwait(false);
+            await RefuseAsync(http, "The request's path base or path does not make a URI.", serializerOptions).ConfigureAwait(false);
             return;
         }
 
