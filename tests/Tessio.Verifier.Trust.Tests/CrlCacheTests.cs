@@ -144,7 +144,7 @@ public sealed class CrlCacheTests : CrlTestBase
         var handler = new Scripted(_ => Task.FromResult(Crl(lifetime: lifetime)));
         using var client = new HttpClient(handler);
         var checker = new CrlChecker(client, TimeSpan.FromSeconds(5), _clock);
-        for (var i = 0; i < CrlChecker.MaxEntries; i++)
+        for (var i = 0; i < CrlSource.MaxEntries; i++)
         {
             using var filler = Subject(Cdp($"filler-{i}.crl"));
             await checker.CheckAsync(filler, _ca, default);

@@ -278,6 +278,75 @@ public sealed class CertificateRevocationTests : IDisposable
         new(certificate.RawData);
 #endif
 
+    [Fact]
+    public async Task A_chain_whose_crls_do_not_answer_waits_one_timeout_in_all()
+    {
+        // The leaf names two CRLs and the intermediate a third, all on a host that has gone dead. The leaf's
+        // two are fetched at once. The timeout bounds the whole chain, so the intermediate's is not waited
+        // for after it. The root requires status.
+        using var pki = Pki(leafMirror: true);
+        _server.Delayed["root.crl"] = Timeout.InfiniteTimeSpan;
+        _server.Delayed["intermediate.crl"] = Timeout.InfiniteTimeSpan;
+        _server.Delayed["intermediate-mirror.crl"] = Timeout.InfiniteTimeSpan;
+        var resolver = new StaticTrustListResolver([Issuer], "static", [pki.Root], null, new CertificateRevocationPolicy
+        {
+            AnchorsRequiringStatus = [pki.Root], FetchTimeout = TimeSpan.FromSeconds(2), HttpClient = Loopback,
+        });
+
+        var elapsed = System.Diagnostics.Stopwatch.StartNew();
+        var status = await resolver.ResolveAsync(Issuer, pki.Presented);
+        elapsed.Stop();
+
+        Assert.False(status.Trusted);
+        Assert.Contains("could not be established", status.Reason, StringComparison.Ordinal);
+        Assert.Contains("did not arrive", status.Reason, StringComparison.Ordinal);
+        Assert.True(elapsed.Elapsed < TimeSpan.FromSeconds(3), $"the check took {elapsed.Elapsed}");
+    }
+
+    [Fact]
+    public async Task A_leaf_naming_dead_crls_cannot_spend_the_time_its_revoked_issuer_is_checked_in()
+    {
+        // Whoever holds a revoked intermediate's key chooses its leaves' CRL locations, not the root's. The
+        // chain is checked from the root down, so the intermediate's revocation is read before the leaf's
+        // dead locations can spend the time.
+        using var pki = Pki(leafMirror: true);
+        Serve(pki, revokeIntermediate: true);
+        _server.Delayed["intermediate.crl"] = Timeout.InfiniteTimeSpan;
+        _server.Delayed["intermediate-mirror.crl"] = Timeout.InfiniteTimeSpan;
+        var resolver = new StaticTrustListResolver([Issuer], "static", [pki.Root], null,
+            new CertificateRevocationPolicy { FetchTimeout = TimeSpan.FromSeconds(2), HttpClient = Loopback });
+
+        var status = await resolver.ResolveAsync(Issuer, pki.Presented);
+
+        Assert.False(status.Trusted);
+        Assert.Contains("is revoked", status.Reason, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_caller_that_has_given_up_gets_no_verdict()
+    {
+        using var pki = Pki();
+        Serve(pki);
+        var resolver = Resolver(pki, required: true);
+        Assert.True((await resolver.ResolveAsync(Issuer, pki.Presented)).Trusted);
+
+        // Both CRLs are kept, so the check needs no fetch and could answer.
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => resolver.ResolveAsync(Issuer, pki.Presented, new CancellationToken(canceled: true)));
+    }
+
+    [Fact]
+    public async Task A_caller_that_has_given_up_is_not_told_a_certificate_is_revoked_either()
+    {
+        using var pki = Pki();
+        Serve(pki, revokeLeaf: true);
+        var resolver = Resolver(pki, required: false);
+        Assert.False((await resolver.ResolveAsync(Issuer, pki.Presented)).Trusted);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => resolver.ResolveAsync(Issuer, pki.Presented, new CancellationToken(canceled: true)));
+    }
+
     private static StaticTrustListResolver Resolver(TestPki pki, bool required) =>
         new([Issuer], "static", [pki.Root], null, new CertificateRevocationPolicy
         {
@@ -318,7 +387,7 @@ public sealed class CertificateRevocationTests : IDisposable
 
     // Root -> intermediate -> leaf. The intermediate's status is in the root's CRL, the leaf's in the
     // intermediate's, as with any two-level CA, unless the test wants certificates that name no CRL.
-    private TestPki Pki(bool withCrlUrls = true, bool leafExpired = false)
+    private TestPki Pki(bool withCrlUrls = true, bool leafExpired = false, bool leafMirror = false)
     {
         var now = DateTimeOffset.UtcNow;
         var run = Guid.NewGuid().ToString("N");
@@ -339,8 +408,8 @@ public sealed class CertificateRevocationTests : IDisposable
         leafRequest.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, true));
         if (withCrlUrls)
         {
-            leafRequest.CertificateExtensions.Add(
-                CertificateRevocationListBuilder.BuildCrlDistributionPointExtension([Url("intermediate.crl")]));
+            leafRequest.CertificateExtensions.Add(CertificateRevocationListBuilder.BuildCrlDistributionPointExtension(
+                leafMirror ? [Url("intermediate.crl"), Url("intermediate-mirror.crl")] : [Url("intermediate.crl")]));
         }
 
         var leaf = leafExpired

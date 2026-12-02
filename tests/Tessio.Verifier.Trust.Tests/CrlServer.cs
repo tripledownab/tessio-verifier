@@ -26,6 +26,12 @@ internal sealed class CrlServer : IDisposable
     /// <summary>Every path asked for, in order.</summary>
     public ConcurrentQueue<string> Requested { get; } = new();
 
+    /// <summary>
+    /// Paths answered only after the delay given, as a slow host. <see cref="Timeout.InfiniteTimeSpan"/> never
+    /// answers, as a host that has gone dead.
+    /// </summary>
+    public ConcurrentDictionary<string, TimeSpan> Delayed { get; } = new();
+
     public string Url(string path) => $"http://127.0.0.1:{((IPEndPoint)_listener.LocalEndpoint).Port}/{path}";
 
     private async Task ServeAsync()
@@ -42,12 +48,26 @@ internal sealed class CrlServer : IDisposable
                 return;
             }
 
-            using (client)
+            // Each connection on its own, so one that hangs does not hold up the next.
+            _ = Task.Run(() => AnswerAsync(client));
+        }
+    }
+
+    private async Task AnswerAsync(TcpClient client)
+    {
+        using (client)
+        {
+            try
             {
                 var stream = client.GetStream();
                 using var reader = new StreamReader(stream, Encoding.ASCII, leaveOpen: true);
                 var path = ((await reader.ReadLineAsync())?.Split(' ') is [_, var target, ..] ? target : "/").TrimStart('/');
                 Requested.Enqueue(path);
+                if (Delayed.TryGetValue(path, out var delay))
+                {
+                    await Task.Delay(delay, _stop.Token);
+                }
+
                 var body = Served.TryGetValue(path, out var crl) ? crl : null;
                 var head = body is null
                     ? "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
@@ -57,6 +77,10 @@ internal sealed class CrlServer : IDisposable
                 {
                     await stream.WriteAsync(body);
                 }
+            }
+            catch (Exception e) when (e is OperationCanceledException or ObjectDisposedException or IOException)
+            {
+                // The server stopped or the client went away.
             }
         }
     }
