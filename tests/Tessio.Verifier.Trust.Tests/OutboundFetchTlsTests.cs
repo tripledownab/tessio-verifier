@@ -20,7 +20,7 @@ public sealed class OutboundFetchTlsTests : IDisposable
 
     public OutboundFetchTlsTests() => _tls.Start();
 
-    [Fact]
+    [NotOnWindowsFact]
     public async Task The_handshake_fetches_nothing_a_server_certificate_names()
     {
         var (leaf, ca) = LeafNamingLoopbackUrls();
@@ -130,4 +130,20 @@ public sealed class OutboundFetchTlsTests : IDisposable
         _stop.Dispose();
         _named.Dispose();
     }
+}
+
+/// <summary>
+/// A test that runs its own TLS server in the test process. On Windows a handshake with that server
+/// causes requests to URLs its certificate names, whatever .NET's offline flag says: its issuer with the
+/// CA left out, which a run with openssl as the only client traced to the server, and OCSP requests with
+/// the CA held. A request the test's own server makes cannot be told apart from the client's, so the
+/// test is skipped there, with the reason. The handler's settings are asserted on every platform in
+/// <c>OutboundFetchTests</c>.
+/// </summary>
+public sealed class NotOnWindowsFactAttribute : FactAttribute
+{
+    public NotOnWindowsFactAttribute() =>
+        Skip = OperatingSystem.IsWindows()
+            ? "The Windows TLS stack makes the test's own server fetch what its certificate names."
+            : null;
 }
