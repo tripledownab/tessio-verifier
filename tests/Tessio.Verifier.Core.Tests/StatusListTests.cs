@@ -135,7 +135,7 @@ public class StatusListTests
     {
         using var builder = CredentialWithStatus(idx: 0);
         var (verifier, http) = VerifierFor(builder, statusListJwt: null);
-        http.MapBytes(StatusUri, new byte[OutboundFetch.MaxStatusListTokenBytes + 1]);
+        http.MapBytes(StatusUri, new byte[StatusListChecker.MaxTokenBytes + 1]);
 
         var result = await verifier.VerifyAsync(
             new PresentedCredential { Format = "dc+sd-jwt", RawValue = builder.Build() }, Context());

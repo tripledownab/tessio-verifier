@@ -1,4 +1,5 @@
 using System.IO.Compression;
+using Tessio.Verifier.Trust;
 
 namespace Tessio.Verifier.Core;
 

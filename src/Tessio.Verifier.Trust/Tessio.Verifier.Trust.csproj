@@ -23,6 +23,9 @@
     <!-- And for MdocProcessingException, whose message can quote values from a presented mdoc. -->
     <InternalsVisibleTo Include="Tessio.Verifier.Core.Mdoc" />
     <InternalsVisibleTo Include="Tessio.Verifier.Trust.Tests" />
+    <!-- OutboundFetch and PublicAddress live here so the CRL fetches below go through the same guard as
+         Core's status list and metadata fetches. Core's tests still test them. -->
+    <InternalsVisibleTo Include="Tessio.Verifier.Core.Tests" />
   </ItemGroup>
 
 </Project>

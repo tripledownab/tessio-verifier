@@ -3,6 +3,7 @@
 // own unit tests.
 
 using System.Net;
+using Tessio.Verifier.Trust;
 
 namespace Tessio.Verifier.Core.Tests;
 
@@ -132,7 +133,7 @@ public class OutboundFetchTests
     /// above. The field is private: if the framework renames it this fails loudly.
     /// </summary>
     [Fact]
-    public void The_default_client_refuses_redirects_ignores_the_proxy_and_checks_every_connection()
+    public void The_default_client_refuses_redirects_ignores_the_proxy_checks_every_connection_and_fetches_nothing_in_the_handshake()
     {
         using var client = OutboundFetch.CreateClient();
         var field = typeof(HttpMessageInvoker).GetField(
@@ -142,6 +143,15 @@ public class OutboundFetchTests
         Assert.False(handler.AllowAutoRedirect);
         Assert.False(handler.UseProxy);
         Assert.NotNull(handler.ConnectCallback);
+
+        // The handshake's own fetches, outside the connect check. Downloads are also tested by a real
+        // handshake (OutboundFetchTlsTests). Revocation is read here only: the platform checks it on a
+        // chain that reached a system root, which no test can make.
+        var tls = handler.SslOptions.CertificateChainPolicy;
+        Assert.NotNull(tls);
+        Assert.True(tls.DisableCertificateDownloads);
+        Assert.Equal(System.Security.Cryptography.X509Certificates.X509RevocationMode.NoCheck, tls.RevocationMode);
+        Assert.Equal(System.Security.Cryptography.X509Certificates.X509ChainTrustMode.System, tls.TrustMode);
     }
 
     /// <summary>

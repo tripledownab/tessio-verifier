@@ -78,7 +78,7 @@ public sealed class StaticTrustListResolver : ITrustListResolver
     private readonly List<X509Certificate2> _trustAnchors;
     private readonly string _source;
     private readonly TimeProvider _clock;
-    private readonly CertificateRevocationPolicy? _revocation;
+    private readonly CrlChecker? _crls;
     private readonly List<X509Certificate2> _anchorsRequiringStatus;
 
     /// <summary>Creates a resolver trusting exactly the given issuer identifiers.</summary>
@@ -132,8 +132,10 @@ public sealed class StaticTrustListResolver : ITrustListResolver
         _trustAnchors = trustAnchors?.ToList() ?? [];
         _source = source;
         _clock = clock ?? TimeProvider.System;
-        _revocation = revocation;
         _anchorsRequiringStatus = revocation is null ? [] : AnchorsRequiringStatus(revocation);
+        _crls = revocation is null
+            ? null
+            : new CrlChecker(revocation.HttpClient ?? OutboundFetch.CreateClient(), revocation.FetchTimeout, TimeProvider.System);
     }
 
     // Checked here, because a mistake would otherwise be silent. A built chain always ends on a
@@ -142,7 +144,7 @@ public sealed class StaticTrustListResolver : ITrustListResolver
     // it afterwards.
     private List<X509Certificate2> AnchorsRequiringStatus(CertificateRevocationPolicy revocation)
     {
-        // The platform reads zero as its own default and caps the value at one minute.
+        // Zero would end every fetch at once. A long wait holds a wallet's response for as long.
         if (revocation.FetchTimeout <= TimeSpan.Zero || revocation.FetchTimeout > TimeSpan.FromMinutes(1))
         {
             throw new ArgumentOutOfRangeException(
@@ -172,7 +174,7 @@ public sealed class StaticTrustListResolver : ITrustListResolver
     }
 
     /// <inheritdoc />
-    public Task<IssuerTrustStatus> ResolveAsync(string issuer, ReadOnlyMemory<byte>[] x5c, CancellationToken ct = default)
+    public async Task<IssuerTrustStatus> ResolveAsync(string issuer, ReadOnlyMemory<byte>[] x5c, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(issuer);
         ArgumentNullException.ThrowIfNull(x5c);
@@ -206,7 +208,7 @@ public sealed class StaticTrustListResolver : ITrustListResolver
                 null);
         }
 
-        var (anchored, because, anchor) = ChainAnchorsOnConfiguredRoot(x5c);
+        var (anchored, because, anchor) = await ChainAnchorsOnConfiguredRootAsync(x5c, ct).ConfigureAwait(false);
         if (anchored)
         {
             return Trusted(anchor);
@@ -232,7 +234,7 @@ public sealed class StaticTrustListResolver : ITrustListResolver
     /// </summary>
     /// <remarks>
     /// Strings, deliberately. The certificates this is derived from are disposed when
-    /// <see cref="ChainAnchorsOnConfiguredRoot"/> returns, so handing back an
+    /// <see cref="ChainAnchorsOnConfiguredRootAsync"/> returns, so handing back an
     /// <see cref="X509Certificate2"/> would hand back a disposed object, and the failure would appear
     /// only at the caller. Reading both values while the certificate is alive makes that impossible.
     /// </remarks>
@@ -265,8 +267,8 @@ public sealed class StaticTrustListResolver : ITrustListResolver
     /// its own sends the reader hunting for a wrong certificate when the real cause is often a
     /// validity window, a missing basic-constraints flag or an unsupported critical extension.
     /// </summary>
-    private (bool Anchored, string? Because, MatchedAnchor? Anchor) ChainAnchorsOnConfiguredRoot(
-        ReadOnlyMemory<byte>[] x5c)
+    private async Task<(bool Anchored, string? Because, MatchedAnchor? Anchor)> ChainAnchorsOnConfiguredRootAsync(
+        ReadOnlyMemory<byte>[] x5c, CancellationToken ct)
     {
         var certificates = x5c.Select(der => DerCertificate.Load(der.ToArray())).ToList();
         try
@@ -318,11 +320,11 @@ public sealed class StaticTrustListResolver : ITrustListResolver
             // branch runs is a configuration detail, and it must not decide what "expired" means.
             var at = _clock.GetUtcNow().UtcDateTime;
 
-            // No network access on this build, whatever the revocation policy. A platform build with online
-            // revocation fetches CRLs even for a chain that reaches an anchor and then fails another check.
-            // Until the chain has passed, its URLs may be whatever its presenter chose. Revocation is
-            // checked after, below.
-            using var chain = NewChain(at, certificates, X509RevocationMode.NoCheck);
+            // NO NETWORK ACCESS FROM THE PLATFORM, whatever the revocation policy. Its online revocation
+            // fetches from whatever address a certificate names, past the internal-address guard, and
+            // even for a chain that reaches an anchor and then fails another check. Revocation is
+            // checked after, below, through OutboundFetch. Only a chain that passed is checked.
+            using var chain = NewChain(at, certificates);
             if (chain.Build(leaf))
             {
                 // The LAST element is the anchor the platform settled on. Taking it from the built chain
@@ -349,7 +351,9 @@ public sealed class StaticTrustListResolver : ITrustListResolver
                         + "certificate that is not in it. Trust anchor attribution cannot be relied on in "
                         + "this process.");
 
-                var revoked = _revocation is null ? null : RevocationRefusal(at, certificates, leaf, configured);
+                var revoked = _crls is null
+                    ? null
+                    : await RevocationRefusalAsync(_crls, chain, configured, ct).ConfigureAwait(false);
                 return (revoked is null, revoked, MatchedAnchor.From(configured));
             }
 
@@ -395,21 +399,22 @@ public sealed class StaticTrustListResolver : ITrustListResolver
         }
     }
 
-    /// <summary>A chain over the presented certificates and the configured anchors and nothing else.</summary>
+    /// <summary>A chain over the presented certificates and the configured anchors, with nothing downloaded.</summary>
     /// <remarks>
-    /// The chain is built from what was presented and what is configured. A certificate can name a URL
+    /// The chain is built from what was presented and what is configured. On Linux the platform may
+    /// also use an intermediate from the user's own store, which still has to lead to a configured anchor. A certificate can name a URL
     /// for its issuer's certificate, and the platform follows it unless told not to, so the answer would
     /// depend on a host the certificate chose. For an SD-JWT VC, HAIP 1.0 Final section 6.1.1 requires the
     /// x5c header to carry the trust chain without the anchor, so nothing is missing. A Token Status List
     /// signer may send its own certificate alone (section 6.1), and it anchors when the certificate that
     /// issued it is configured alongside its root.
     /// </remarks>
-    private X509Chain NewChain(DateTime at, List<X509Certificate2> presented, X509RevocationMode revocation)
+    private X509Chain NewChain(DateTime at, List<X509Certificate2> presented)
     {
         var chain = new X509Chain();
         chain.ChainPolicy.TrustMode = X509ChainTrustMode.CustomRootTrust;
         chain.ChainPolicy.VerificationTime = at;
-        chain.ChainPolicy.RevocationMode = revocation;
+        chain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
         chain.ChainPolicy.DisableCertificateDownloads = true;
         foreach (var anchor in _trustAnchors)
         {
@@ -428,46 +433,31 @@ public sealed class StaticTrustListResolver : ITrustListResolver
     /// Why a chain that anchored must still be refused for its revocation status. Null when it may be
     /// relied on. See <see cref="CertificateRevocationPolicy"/> for the rules.
     /// </summary>
-    private string? RevocationRefusal(
-        DateTime at, List<X509Certificate2> presented, X509Certificate2 leaf, X509Certificate2 anchor)
+    private async Task<string?> RevocationRefusalAsync(
+        CrlChecker crls, X509Chain chain, X509Certificate2 anchor, CancellationToken ct)
     {
-        // The policy's default revocation flag, ExcludeRoot, leaves the anchor unchecked: nothing above it
-        // can revoke it.
-        using var chain = NewChain(at, presented, X509RevocationMode.Online);
-        chain.ChainPolicy.UrlRetrievalTimeout = _revocation!.FetchTimeout;
-        chain.Build(leaf);
-
-        const X509ChainStatusFlags unknown =
-            X509ChainStatusFlags.RevocationStatusUnknown | X509ChainStatusFlags.OfflineRevocation;
+        // Every element but the last, the anchor: nothing above it can revoke it. Each is checked against
+        // the CRL of the element above it, its issuer in the chain just built.
         string? unestablished = null;
-        foreach (var element in chain.ChainElements)
+        for (var i = 0; i < chain.ChainElements.Count - 1; i++)
         {
-            var flags = element.ChainElementStatus.Aggregate(
-                X509ChainStatusFlags.NoError, (all, s) => all | s.Status);
-            if (flags.HasFlag(X509ChainStatusFlags.Revoked))
+            var certificate = chain.ChainElements[i].Certificate;
+            var (answer, why) = await crls
+                .CheckAsync(certificate, chain.ChainElements[i + 1].Certificate, ct).ConfigureAwait(false);
+            if (answer == CrlAnswer.Revoked)
             {
-                return $"The certificate '{element.Certificate.Subject}' is revoked.";
+                return $"The certificate '{certificate.Subject}' is revoked.";
             }
 
-            // Any other flag was raised by this build alone, since the one without revocation passed. It
-            // is not a missing answer, so it is refused under every anchor rather than read as one. On
-            // Linux no such flag is known to occur: a CRL that does not verify, has lapsed or carries an
-            // unknown critical extension is reported as unknown. Other platforms map their errors
-            // differently. This keeps whatever they report from passing as an unknown status.
-            if ((flags & ~unknown) != X509ChainStatusFlags.NoError)
+            if (answer == CrlAnswer.Unknown)
             {
-                return $"Revocation checking of '{element.Certificate.Subject}' failed: {flags}.";
-            }
-
-            if ((flags & unknown) != X509ChainStatusFlags.NoError)
-            {
-                unestablished ??= element.Certificate.Subject;
+                unestablished ??= $"'{certificate.Subject}' ({why})";
             }
         }
 
         var required = _anchorsRequiringStatus.Exists(a => a.RawData.AsSpan().SequenceEqual(anchor.RawData));
         return unestablished is not null && required
-            ? $"The revocation status of '{unestablished}' could not be established."
+            ? $"The revocation status of {unestablished} could not be established."
             : null;
     }
 
@@ -534,8 +524,8 @@ public sealed class StaticTrustListResolver : ITrustListResolver
     /// identifier and no certificate was involved. Null here is a fact about the mechanism, not a
     /// missing value.
     /// </param>
-    private Task<IssuerTrustStatus> Trusted(MatchedAnchor? anchor = null) =>
-        Task.FromResult(new IssuerTrustStatus
+    private IssuerTrustStatus Trusted(MatchedAnchor? anchor = null) =>
+        new()
         {
             Trusted = true,
             TrustListSource = _source,
@@ -544,7 +534,7 @@ public sealed class StaticTrustListResolver : ITrustListResolver
             // Every anchor this resolver names is a configured certificate matched by bytes (MatchedAnchor.From
             // is only ever given one), so naming one is saying so.
             TrustAnchorIsConfiguredCertificate = anchor is not null,
-        });
+        };
 
     /// <remarks>
     /// <b>A refusal names the list that refused.</b> A rejected presentation is the verdict a relying
@@ -560,15 +550,16 @@ public sealed class StaticTrustListResolver : ITrustListResolver
     /// defaulted, so a future refusal path has to state which case it is instead of silently reporting
     /// the weaker one.
     /// </param>
-    private Task<IssuerTrustStatus> NotTrusted(string reason, MatchedAnchor? anchor) =>
-        Task.FromResult(new IssuerTrustStatus
+    private IssuerTrustStatus NotTrusted(string reason, MatchedAnchor? anchor) =>
+        new()
         {
             Trusted = false,
             TrustListSource = _source,
             TrustAnchorSubject = anchor?.Subject,
             TrustAnchorThumbprint = anchor?.Thumbprint,
             TrustAnchorIsConfiguredCertificate = anchor is not null,
-            // A reason quotes the presented chain's certificate names, which the presenter chose.
+            // A reason quotes the presented chain's certificate names and CRL locations, which the
+            // presenter chose.
             Reason = MessageText.OneLine(reason),
-        });
+        };
 }
