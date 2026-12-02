@@ -5,8 +5,9 @@ namespace Tessio.Verifier.Core;
 /// </summary>
 /// <remarks>
 /// FROZEN contract (contracts-v0). Forward-compatible: new optional inputs may be added as init-only
-/// properties, which is how <see cref="TrustListSource"/>, <see cref="TrustAnchorSubject"/> and
-/// <see cref="TrustAnchorThumbprint"/> arrived. No existing member changes.
+/// properties, which is how <see cref="TrustListSource"/>, <see cref="TrustAnchorSubject"/>,
+/// <see cref="TrustAnchorThumbprint"/> and the three <c>SigningCertificate</c> properties arrived. No existing
+/// member changes.
 /// </remarks>
 public sealed record IssuerInfo
 {
@@ -91,6 +92,51 @@ public sealed record IssuerInfo
     /// value here, which is correct: a different artefact was relied on.
     /// </remarks>
     public string? TrustAnchorThumbprint { get; init; }
+
+    /// <summary>
+    /// SHA-256 over the DER bytes of the certificate whose key verified the credential's signature, uppercase hex:
+    /// an mdoc's Document Signer or an SD-JWT VC's <c>x5c</c> or <c>x5u</c> end-entity certificate.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>The anchor says who vouched; this says what signed.</b> <see cref="TrustAnchorThumbprint"/> names the
+    /// root the chain led to. Many signing certificates chain to one root. A record that has to say which
+    /// certificate produced a credential, for example after one is found compromised, needs this one.
+    /// </para>
+    /// <para>
+    /// <b>Set only where the trust verdict rested on this certificate and its key verified the signature.</b> That
+    /// is a trusted verdict whose resolver reports <c>IssuerTrustStatus.TrustAnchorIsConfiguredCertificate</c>, as the
+    /// built-in resolver does when it built the chain from this certificate. For a zero knowledge presentation, which
+    /// carries no signed MSO, the proof is the signature check, so it is set only on a proof that verified. Not
+    /// otherwise: where the certificate travels outside what the signature covers, any certificate carrying the same
+    /// key passes the signature check. Only a trust decision made on this certificate says it was the one relied
+    /// on. Null on the JWT VC Issuer Metadata route, where the key arrives without a certificate. Null too on every
+    /// result produced before a signature was checked.
+    /// </para>
+    /// <para>
+    /// <b>Not shown on the session status resource</b>, which anyone holding a session id can read. A signing
+    /// certificate belongs to one signer or issuance batch, so unlike an anchor it narrows down which credentials a
+    /// holder's could be.
+    /// </para>
+    /// <para>The same form as <see cref="TrustAnchorThumbprint"/>, so the two compare as strings.</para>
+    /// </remarks>
+    public string? SigningCertificateThumbprint { get; init; }
+
+    /// <summary>
+    /// Start of that certificate's validity period, in UTC. Null exactly when
+    /// <see cref="SigningCertificateThumbprint"/> is.
+    /// </summary>
+    public DateTimeOffset? SigningCertificateNotBefore { get; init; }
+
+    /// <summary>
+    /// End of that certificate's validity period, in UTC. Null exactly when
+    /// <see cref="SigningCertificateThumbprint"/> is.
+    /// </summary>
+    /// <remarks>
+    /// Recorded as the certificate states it, not as judged: whether the certificate was valid when the credential
+    /// was verified is the trust verdict's question. <see cref="Trusted"/> answers it.
+    /// </remarks>
+    public DateTimeOffset? SigningCertificateNotAfter { get; init; }
 
     /// <summary>
     /// Placeholder issuer for results produced before any issuer could be resolved (for example a

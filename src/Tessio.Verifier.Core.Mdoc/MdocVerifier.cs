@@ -198,7 +198,8 @@ public sealed partial class MdocVerifier
                 status, new MsoRevocationTrust.Credential(resolution.CertificateChain, trust), ct).ConfigureAwait(false));
         }
 
-        var issuer = IssuerOf(resolution.Issuer, trust);
+        // IssuerAuthVerifier has verified the MSO's signature with the chain's first key. It throws when it cannot.
+        var issuer = SigningCertificate.Name(IssuerOf(resolution.Issuer, trust), trust, resolution.CertificateChain);
 
         // CredentialType on both branches. For mdoc it is the docType, which the document declares and
         // parsing has already established here, so unlike the SD-JWT VC path there is no case where an

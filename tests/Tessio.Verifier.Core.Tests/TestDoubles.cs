@@ -41,6 +41,13 @@ internal sealed class FakeTrustListResolver : ITrustListResolver
     /// </summary>
     public bool AnchorRefusedEvenWhenTrusted { get; set; }
 
+    /// <summary>
+    /// Whether the verdict reports <see cref="IssuerTrustStatus.TrustAnchorIsConfiguredCertificate"/>, as the real
+    /// resolver does when it built the chain to a certificate it was given, on a refusal that knows its anchor as well.
+    /// False, the default, stands in for a resolver that trusts by key.
+    /// </summary>
+    public bool AnchorIsConfiguredCertificate { get; set; }
+
     public Task<IssuerTrustStatus> ResolveAsync(string issuer, ReadOnlyMemory<byte>[] x5c, CancellationToken ct = default)
     {
         SeenIssuer = issuer;
@@ -59,6 +66,7 @@ internal sealed class FakeTrustListResolver : ITrustListResolver
             Reason = trusted ? null : "issuer not on the test trust list",
             TrustListExpired = !trusted && ListExpired,
             TrustAnchorRefused = AnchorRefused && (!trusted || AnchorRefusedEvenWhenTrusted),
+            TrustAnchorIsConfiguredCertificate = AnchorIsConfiguredCertificate,
         });
     }
 }

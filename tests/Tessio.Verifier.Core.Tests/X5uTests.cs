@@ -77,6 +77,13 @@ public sealed class X5uTests : IDisposable
         Assert.Equal("x5c", result.Issuer.KeyResolutionMethod);
         Assert.Equal(1, trust.SeenChainLength);
         Assert.Single(_http.Requested);
+        // A resolver that trusts by key names no signing certificate; the one that built a chain names the one the
+        // URL served.
+        Assert.Null(result.Issuer.SigningCertificateThumbprint);
+        var chained = await VerifyAsync(new FakeTrustListResolver { AnchorIsConfiguredCertificate = true });
+        Assert.Equal(
+            _certificate.GetCertHashString(System.Security.Cryptography.HashAlgorithmName.SHA256),
+            chained.Issuer.SigningCertificateThumbprint);
     }
 
     [Fact]

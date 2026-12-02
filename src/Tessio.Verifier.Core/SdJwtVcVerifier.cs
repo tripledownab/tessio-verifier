@@ -238,7 +238,8 @@ public sealed class SdJwtVcVerifier : ICredentialVerifier
             await CheckKeyBindingAsync(presentation, processed, context, transactionData, now, errors, ct).ConfigureAwait(false);
         }
 
-        var issuerInfo = IssuerInfoFrom(resolution, trust);
+        // The signature verified at step 7 with the chain's first key. The metadata route carries no chain.
+        var issuerInfo = SigningCertificate.Name(IssuerInfoFrom(resolution, trust), trust, resolution.CertificateChain);
 
         // SPEC: draft-ietf-oauth-status-list-20 §8.3, enforce the status claim when present (revocation), and
         // "If the validation procedures for the Referenced Token determine it is invalid, further procedures

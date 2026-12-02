@@ -113,8 +113,12 @@ public sealed partial class MdocVerifier
             return VerificationResult.Invalid(error, issuer) with { CredentialType = document.DocType };
         }
 
+        // Only now does anything show the Document Signer's key signed: the proof is the check a signed MSO would
+        // have been, so the refusals above do not name the certificate.
         var elements = items.ToDictionary(i => i.ElementIdentifier, i => i.Value, StringComparer.Ordinal);
-        return VerificationResult.Valid(new Dictionary<string, object>(StringComparer.Ordinal) { [nameSpace] = elements }, issuer)
+        return VerificationResult.Valid(
+                new Dictionary<string, object>(StringComparer.Ordinal) { [nameSpace] = elements },
+                SigningCertificate.Name(issuer, trust, document.MsoX5Chain))
             with { CredentialType = document.DocType };
     }
 
