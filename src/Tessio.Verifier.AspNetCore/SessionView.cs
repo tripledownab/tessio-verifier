@@ -76,6 +76,12 @@ internal sealed record SessionView
     /// what produced them, so they name the one anchor that caller already proved it chains to, rather
     /// than the set the deployment holds.
     /// </para>
+    /// <para>
+    /// <b>The signing certificate goes.</b> An anchor is shared by every credential under a root, but a signing
+    /// certificate belongs to one signer or issuance batch, so on a surface anyone with the session id reads it
+    /// would narrow down which credentials the holder's could be. That cuts against a zero knowledge
+    /// presentation's whole purpose. The stored result keeps it for the deployment's own record.
+    /// </para>
     /// </remarks>
     private static VerificationResult? Narrow(VerificationResult? result, ISet<string> publicTrustListSources)
     {
@@ -85,12 +91,18 @@ internal sealed record SessionView
         }
 
         var source = result.Issuer.TrustListSource;
-        var narrowed = source is null || publicTrustListSources.Contains(source)
-            ? result
-            : result with
+        var narrowed = result with
+        {
+            Issuer = result.Issuer with
             {
-                Issuer = result.Issuer with { TrustListSource = VerifierOptions.UndisclosedTrustListSource },
-            };
+                TrustListSource = source is null || publicTrustListSources.Contains(source)
+                    ? source
+                    : VerifierOptions.UndisclosedTrustListSource,
+                SigningCertificateThumbprint = null,
+                SigningCertificateNotBefore = null,
+                SigningCertificateNotAfter = null,
+            },
+        };
 
         // Every nested result is a result like this one and goes out beside it, so it is narrowed by the same
         // rules. Each carries its own issuer, and so its own trust list source.

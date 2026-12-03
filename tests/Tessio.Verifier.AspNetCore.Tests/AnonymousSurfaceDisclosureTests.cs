@@ -260,6 +260,25 @@ public sealed class AnonymousSurfaceDisclosureTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task Status_SigningCertificate_IsNarrowed_ThoughTheStoredResultKeepsIt()
+    {
+        var client = StartHost();
+        var sessionId = await CompleteSessionAsync(client);
+
+        var view = await client.GetFromJsonAsync<JsonElement>($"/verify/{sessionId}");
+
+        // A signing certificate belongs to one signer or batch, unlike an anchor, so it narrows down whose credential
+        // this was. The stored result has it. Without that, dropping it here would prove nothing.
+        var stored = await _host!.Services.GetRequiredService<InMemorySessionStore>().GetAsync(sessionId);
+        Assert.NotNull(stored!.Result!.Issuer.SigningCertificateThumbprint);
+        var issuer = view.GetProperty("result").GetProperty("issuer");
+        foreach (var name in new[] { "signingCertificateThumbprint", "signingCertificateNotBefore", "signingCertificateNotAfter" })
+        {
+            Assert.Equal(JsonValueKind.Null, issuer.GetProperty(name).ValueKind);
+        }
+    }
+
+    [Fact]
     public async Task Status_FailureMessage_IsReplaced_AndTheCodeSurvives()
     {
         // A resolver that names its list in the reason, which is what the seam's own documentation

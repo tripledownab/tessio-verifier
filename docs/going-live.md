@@ -592,6 +592,21 @@ a `VerificationResult.Errors[].Message` instead. `TrustAnchorRefused` and `Trust
 | `TrustListExpired` | true on a refusal whose cause is the list itself, not the issuer. The credential then fails with `trust_list_expired` instead of `issuer_untrusted`, or instead of `status_invalid` when the party you refused signed a status or revocation list, so whoever reads the result looks at the list's publisher, not the wallet's issuer. Set it for a list past its next update: ETSI TS 119 612 V2.4.1 section 5.3.15, "TL with a Next update occurring in the past shall be discarded as expired". Setting it for a closed list, whose next update is null, is your choice. The code is not secret: like every code, it reaches an anonymous caller of the session status resource, so it tells them your list has lapsed |
 | `TrustAnchorRefused` | true when your deployment refused what a source would have trusted on purpose: an anchor (for example after an issuer's key was exposed) or, on the metadata route, an issuer's identifier. The credential then fails with `trust_anchor_refused` instead of `issuer_untrusted` (or of `status_invalid` for a status or revocation list signer), so the reader knows the issuer was refused on purpose rather than unknown. It decides the code when `TrustListExpired` is set too. The code is not secret: like every code, it reaches an anonymous caller of the session status resource, so it tells them you refused that issuer |
 
+Beside these, `VerificationResult.Issuer` names the certificate that signed the credential, which the verifiers set
+themselves and a resolver does not: `SigningCertificateThumbprint` (in the same form as `TrustAnchorThumbprint`),
+`SigningCertificateNotBefore` and `SigningCertificateNotAfter`. The anchor says who vouched; these say what signed,
+which is what a record needs once one signing certificate among many under the same root is found compromised. They
+are set only on a trusted verdict whose signature verified against that certificate's key and whose resolver reports
+`TrustAnchorIsConfiguredCertificate`. For a zero knowledge presentation the signature check is its proof. Otherwise
+they stay null: where the chain travels outside what the signature covers, any certificate with the same key passes
+the signature check. Only a trust decision made on the certificate says it was the one relied on. So if your
+resolver sets `TrustAnchorIsConfiguredCertificate`, set it only when it built the presented chain from its first
+certificate to that anchor. `StaticTrustListResolver` does exactly that. A resolver that trusts by key leaves it false
+and records no signing certificate. They are null on the JWT VC Issuer
+Metadata route, where no certificate is involved. The session status resource does not show them, because a signing
+certificate belongs to one signer or issuance batch and so narrows down whose credential it was. Read them from the
+result you store.
+
 **Two things to weigh before you populate them.** `source` is a label, not a location: the built-in
 `TrustListLoader` passes the path or URL you hand it straight through, so the string can be a server
 filesystem path, and a directory of anchor files can name the parties a deployment trusts. And these

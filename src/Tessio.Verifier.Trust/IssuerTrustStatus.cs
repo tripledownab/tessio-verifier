@@ -64,6 +64,11 @@ public sealed record IssuerTrustStatus
     /// mdoc revocation check trusts the certificate that signed a Document Signer as an anchor in its own
     /// right only when this is true, so a resolver that leaves it false keeps the stricter rule.
     /// </para>
+    /// <para>
+    /// The verifiers also read it before naming the certificate that signed a credential on
+    /// <c>IssuerInfo.SigningCertificateThumbprint</c>. Set it only when the verdict was reached by building the
+    /// presented chain from its first certificate to that anchor, so that the first certificate is the one relied on.
+    /// </para>
     /// <para>Init-only and optional, so every existing construction still compiles unchanged.</para>
     /// </remarks>
     public bool TrustAnchorIsConfiguredCertificate { get; init; }

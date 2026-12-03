@@ -181,6 +181,23 @@ public sealed class ZkVerificationTests : IDisposable
     }
 
     [Fact]
+    public async Task Only_a_proof_that_verified_names_the_document_signer_as_what_signed()
+    {
+        // The proof is the only check that the Document Signer's key signed anything, so a refusal before it or by
+        // it names no certificate.
+        var valid = await Verify(AvZkResponses.Build(), new StandInProofVerifier());
+        var unproven = await Verify(AvZkResponses.Build(), new StandInProofVerifier(verdict: false));
+        var untrusted = await Verify(
+            AvZkResponses.Build(), new StandInProofVerifier(), trust: new StaticTrustListResolver([], source: "nothing-trusted"));
+
+        Assert.Equal(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(_signer.RawData)), valid.Issuer.SigningCertificateThumbprint);
+        Assert.Equal(new DateTimeOffset(_signer.NotBefore.ToUniversalTime()), valid.Issuer.SigningCertificateNotBefore);
+        Assert.Equal(new DateTimeOffset(_signer.NotAfter.ToUniversalTime()), valid.Issuer.SigningCertificateNotAfter);
+        Assert.Null(unproven.Issuer.SigningCertificateThumbprint);
+        Assert.Null(untrusted.Issuer.SigningCertificateThumbprint);
+    }
+
+    [Fact]
     public async Task A_lapsed_trust_list_is_reported_as_the_list_before_the_proof()
     {
         var zk = new StandInProofVerifier();
