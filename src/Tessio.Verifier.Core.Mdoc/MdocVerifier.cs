@@ -192,10 +192,19 @@ public sealed partial class MdocVerifier
         // SPEC: draft-ietf-oauth-status-list-20 section 8.3, the status is evaluated only for a credential
         // that is otherwise valid, and its list is not fetched for one that is not, the use case requiring nothing more. Untrusted counts as not
         // valid: the uri is the credential's own, and an untrusted credential fails whatever its list says.
-        if (_options.CheckStatus && errors.Count == 0 && mso.StatusEncoded is { } status)
+        // Null unless the check ran, so a result never says "nothing to check" when nothing was looked at.
+        IReadOnlyList<RevocationCheck>? revocation = null;
+        if (_options.CheckStatus && errors.Count == 0)
         {
-            errors.AddRange(await _revocation.CheckAsync(
-                status, new MsoRevocationTrust.Credential(resolution.CertificateChain, trust), ct).ConfigureAwait(false));
+            IReadOnlyList<RevocationCheck> checks = [];
+            if (mso.StatusEncoded is { } status)
+            {
+                (var statusErrors, checks) = await _revocation.CheckAsync(
+                    status, new MsoRevocationTrust.Credential(resolution.CertificateChain, trust), ct).ConfigureAwait(false);
+                errors.AddRange(statusErrors);
+            }
+
+            revocation = RevocationCheck.Of(trust, checks);
         }
 
         // IssuerAuthVerifier has verified the MSO's signature with the chain's first key. It throws when it cannot.
@@ -206,7 +215,7 @@ public sealed partial class MdocVerifier
         // issuer is known and the type is not.
         if (errors.Count > 0)
         {
-            return VerificationResult.Invalid(errors, issuer) with { CredentialType = document.DocType };
+            return VerificationResult.Invalid(errors, issuer) with { CredentialType = document.DocType, Revocation = revocation };
         }
 
         // Verified in full, its chain trusted: only now is an x5u resource worth keeping.
@@ -222,6 +231,7 @@ public sealed partial class MdocVerifier
             Issuer = issuer,
             Errors = [],
             CredentialType = document.DocType,
+            Revocation = revocation,
             // No errors, so the member Of names is the one DeviceAuthVerifier chose by the same rule and passed.
             DeviceAuthentication = MdocDeviceAuthentication.Of(document),
         };
@@ -257,7 +267,8 @@ public sealed partial class MdocVerifier
 
     // The trust details are carried through on BOTH verdicts, not only the passing one. A refused
     // presentation is the one someone comes back to ask about, and the list that refused it is the answer.
-    private static IssuerInfo IssuerOf(string identifier, IssuerTrustStatus trust) => new()
+    /// <summary>A party signing under <paramref name="trust"/>: the Document Signer or an MSO revocation list's signer.</summary>
+    internal static IssuerInfo IssuerOf(string identifier, IssuerTrustStatus trust) => new()
     {
         Identifier = identifier,
         Trusted = trust.Trusted,

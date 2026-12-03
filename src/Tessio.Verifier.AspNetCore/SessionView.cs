@@ -82,6 +82,13 @@ internal sealed record SessionView
     /// would narrow down which credentials the holder's could be. That cuts against a zero knowledge
     /// presentation's whole purpose. The stored result keeps it for the deployment's own record.
     /// </para>
+    /// <para>
+    /// <b>A revocation check keeps only its mechanism and outcome.</b> Its list uri goes, for the reason the signing
+    /// certificate does: a list covers one issuer's batch of credentials rather than everything under a root. Its
+    /// signer goes whole. Narrowing it as the issuer is would not be enough, because a list signer's anchor can be
+    /// its own certificate, because an MSO reference may name it or a deployment may pin a status signer. Its thumbprint
+    /// would then be the signing certificate under another name.
+    /// </para>
     /// </remarks>
     private static VerificationResult? Narrow(VerificationResult? result, ISet<string> publicTrustListSources)
     {
@@ -102,6 +109,7 @@ internal sealed record SessionView
                 SigningCertificateNotBefore = null,
                 SigningCertificateNotAfter = null,
             },
+            Revocation = result.Revocation?.Select(check => check with { Uri = null, Signer = null }).ToList(),
         };
 
         // Every nested result is a result like this one and goes out beside it, so it is narrowed by the same

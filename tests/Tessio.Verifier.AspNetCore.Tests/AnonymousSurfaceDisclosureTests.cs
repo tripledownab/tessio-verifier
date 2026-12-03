@@ -279,6 +279,50 @@ public sealed class AnonymousSurfaceDisclosureTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task Status_RevocationCheck_KeepsOnlyItsMechanismAndOutcome()
+    {
+        const string ListUri = "https://lists.example/batch-7";
+        var client = StartHost();
+        var store = _host!.Services.GetRequiredService<InMemorySessionStore>();
+        var options = _host.Services.GetRequiredService<IOptions<VerifierOptions>>().Value;
+        var session = await store.CreateAsync(DemoRequestOptionsFactory.Create(options, new Uri("http://localhost/verify/callback")));
+        var check = new Core.RevocationCheck
+        {
+            Mechanism = Core.RevocationMechanism.TokenStatusList,
+            Outcome = Trust.RevocationOutcome.Good,
+            Uri = ListUri,
+            Signer = new Core.IssuerInfo
+            {
+                Identifier = "CN=Status Signer",
+                Trusted = true,
+                KeyResolutionMethod = "x5c",
+                TrustListSource = ResolverAuthoredLocator,
+                TrustAnchorThumbprint = "AB12",
+                SigningCertificateThumbprint = "CAFE",
+            },
+        };
+        var result = Core.VerificationResult.Valid(new Dictionary<string, object>(), Core.IssuerInfo.Unknown) with { Revocation = [check] };
+        await store.CompleteAsync(session.SessionId, result with { VerifiedPresentations = [result] });
+
+        var body = await client.GetStringAsync($"/verify/{session.SessionId}");
+
+        // Nested results are narrowed by the same method, so the list's uri must be gone from both.
+        Assert.DoesNotContain(ListUri, body, StringComparison.Ordinal);
+        Assert.DoesNotContain(ResolverAuthoredLocator, body, StringComparison.Ordinal);
+        var shown = JsonDocument.Parse(body).RootElement.GetProperty("result").GetProperty("revocation")[0];
+        Assert.Equal(Core.RevocationMechanism.TokenStatusList, shown.GetProperty("mechanism").GetString());
+        Assert.Equal(Trust.RevocationOutcome.Good, shown.GetProperty("outcome").GetString());
+        // The signer goes whole: its anchor can be its own certificate, so narrowing it as the issuer is would not do.
+        Assert.Equal(JsonValueKind.Null, shown.GetProperty("signer").ValueKind);
+        Assert.DoesNotContain("AB12", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("CAFE", body, StringComparison.Ordinal);
+
+        // The stored result keeps all of it, so the narrowing above is the surface's doing.
+        var stored = await store.GetAsync(session.SessionId);
+        Assert.Equal(check, Assert.Single(stored!.Result!.Revocation!));
+    }
+
+    [Fact]
     public async Task Status_FailureMessage_IsReplaced_AndTheCodeSurvives()
     {
         // A resolver that names its list in the reason, which is what the seam's own documentation

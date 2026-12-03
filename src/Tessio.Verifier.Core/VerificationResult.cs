@@ -8,7 +8,8 @@ namespace Tessio.Verifier.Core;
 /// <remarks>
 /// FROZEN contract (contracts-v0). Forward-compatible: new optional inputs may be added as init-only
 /// properties, which is how <see cref="CredentialType"/>, <see cref="CredentialQueryId"/>,
-/// <see cref="VerifiedPresentations"/> and <see cref="DeviceAuthentication"/> arrived. No existing member changes.
+/// <see cref="VerifiedPresentations"/>, <see cref="DeviceAuthentication"/> and <see cref="Revocation"/> arrived. No
+/// existing member changes.
 /// </remarks>
 public sealed record VerificationResult
 {
@@ -121,6 +122,34 @@ public sealed record VerificationResult
     /// </para>
     /// </remarks>
     public string? DeviceAuthentication { get; init; }
+
+    /// <summary>
+    /// The revocation checks this verification ran: first the check of the issuer's certificate chain against its CRLs,
+    /// where the trust resolver made one (<see cref="RevocationMechanism.Crl"/>), then one per status reference the
+    /// credential named. Empty when there was nothing to check. Null when the credential's status was not checked, even
+    /// where the resolver checked the chain's CRLs.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>Empty and null are different answers.</b> Empty says there was nothing to check. Null says this
+    /// result makes no claim about revocation at all: status checking is off
+    /// (<c>CheckStatus</c> on the verifier's options) or the credential failed before its status was due
+    /// (draft-ietf-oauth-status-list-20 section 8.3 says not to fetch a list for a credential already found
+    /// invalid). It is null too where the result was built some other way: a synthesised result, a zero knowledge
+    /// presentation (which carries no status) or a refusal of a wallet's response as a whole rather than of one
+    /// presentation.
+    /// </para>
+    /// <para>
+    /// Set on a failing result too, when the checks ran. A list that could not be fetched fails the result and is
+    /// listed here with what it found. So does a list that marks the credential revoked. A chain's CRL check is listed
+    /// only beside the credential's own status check, so a chain refused for its revocation leaves this null and
+    /// says so in its errors.
+    /// </para>
+    /// <para>
+    /// Init-only and optional, so every existing construction of this record still compiles and behaves as it did.
+    /// </para>
+    /// </remarks>
+    public IReadOnlyList<RevocationCheck>? Revocation { get; init; }
 
     /// <summary>
     /// A passing result carrying the disclosed claims and resolved issuer. Convenience for tests and

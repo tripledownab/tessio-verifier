@@ -248,9 +248,13 @@ public sealed class SdJwtVcVerifier : ICredentialVerifier
         // nothing more, so the list is fetched only for a credential that is otherwise valid, as on the mdoc
         // path. Untrusted counts as not valid: the uri is the credential's own, and an untrusted
         // credential fails whatever its status says.
+        // Null unless the check ran, so a result never says "nothing to check" when nothing was looked at.
+        IReadOnlyList<RevocationCheck>? revocation = null;
         if (_options.CheckStatus && trust.Trusted && errors.Count == 0)
         {
-            errors.AddRange(await _statusChecker.CheckAsync(processed, ct).ConfigureAwait(false));
+            var (statusErrors, check) = await _statusChecker.CheckAsync(processed, ct).ConfigureAwait(false);
+            errors.AddRange(statusErrors);
+            revocation = RevocationCheck.Of(trust, check is null ? [] : [check]);
         }
 
         if (!trust.Trusted)
@@ -277,7 +281,7 @@ public sealed class SdJwtVcVerifier : ICredentialVerifier
         // this method leaves it null because the payload had not been read yet.
         if (errors.Count > 0)
         {
-            return Invalid(errors, issuerInfo) with { CredentialType = credentialType };
+            return Invalid(errors, issuerInfo) with { CredentialType = credentialType, Revocation = revocation };
         }
 
         // Verified in full, its chain trusted: only now is an x5u resource worth keeping.
@@ -289,6 +293,7 @@ public sealed class SdJwtVcVerifier : ICredentialVerifier
                 Issuer = issuerInfo,
                 Errors = [],
                 CredentialType = credentialType,
+                Revocation = revocation,
             };
     }
 
@@ -470,7 +475,8 @@ public sealed class SdJwtVcVerifier : ICredentialVerifier
         return date;
     }
 
-    private static IssuerInfo IssuerInfoFrom(IssuerKeyResolution resolution, IssuerTrustStatus trust) => new()
+    /// <summary>The issuer as <paramref name="trust"/> judged it. Also describes a status list token's signer.</summary>
+    internal static IssuerInfo IssuerInfoFrom(IssuerKeyResolution resolution, IssuerTrustStatus trust) => new()
     {
         Identifier = resolution.Issuer,
         ClaimedIssuer = resolution.ClaimedIssuer,
