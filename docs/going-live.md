@@ -590,6 +590,7 @@ a `VerificationResult.Errors[].Message` instead. `TrustAnchorRefused` and `Trust
 | `TrustAnchorThumbprint` | that anchor's SHA-256 over its DER, uppercase hex, from `GetCertHashString(HashAlgorithmName.SHA256)`. This is the identity; a subject is not, because distinguished names are not unique |
 | `Reason` | why, when the verdict is false. It may quote what the presenter sent, such as certificate names; on its way into a result the library makes it one line, each character that could break a log line becoming U+FFFD. It also cuts it with an ellipsis past a fixed length, as it does every failure message in a result |
 | `TrustListExpired` | true on a refusal whose cause is the list itself, not the issuer. The credential then fails with `trust_list_expired` instead of `issuer_untrusted`, or instead of `status_invalid` when the party you refused signed a status or revocation list, so whoever reads the result looks at the list's publisher, not the wallet's issuer. Set it for a list past its next update: ETSI TS 119 612 V2.4.1 section 5.3.15, "TL with a Next update occurring in the past shall be discarded as expired". Setting it for a closed list, whose next update is null, is your choice. The code is not secret: like every code, it reaches an anonymous caller of the session status resource, so it tells them your list has lapsed |
+| `CertificateRevocation` | what the CRLs of the chain you built said, `RevocationOutcome.Good`, `Revoked` or `NotEstablished`, when you checked them. Null when you checked none. The verifiers copy it into the result's revocation checks. That is how a passing result says its issuer's chain was checked and found good. It is also how a passing result says the chain's status could not be established under an anchor that does not require it. `StaticTrustListResolver` sets it when it has a `CertificateRevocationPolicy` |
 | `TrustAnchorRefused` | true when your deployment refused what a source would have trusted on purpose: an anchor (for example after an issuer's key was exposed) or, on the metadata route, an issuer's identifier. The credential then fails with `trust_anchor_refused` instead of `issuer_untrusted` (or of `status_invalid` for a status or revocation list signer), so the reader knows the issuer was refused on purpose rather than unknown. It decides the code when `TrustListExpired` is set too. The code is not secret: like every code, it reaches an anonymous caller of the session status resource, so it tells them you refused that issuer |
 
 Beside these, `VerificationResult.Issuer` names the certificate that signed the credential, which the verifiers set
@@ -606,6 +607,21 @@ and records no signing certificate. They are null on the JWT VC Issuer
 Metadata route, where no certificate is involved. The session status resource does not show them, because a signing
 certificate belongs to one signer or issuance batch and so narrows down whose credential it was. Read them from the
 result you store.
+
+`VerificationResult.Revocation` records the revocation side of the same question. It holds one `RevocationCheck` per
+status reference the credential named, after one for the issuer's certificate chain where your resolver checked its
+CRLs (mechanism `crl`, which names no list and no signer). Each gives its mechanism (`RevocationMechanism`), what it
+found (`RevocationOutcome`), the list's uri and the list's signer as an `IssuerInfo`. Your resolver judges that signer
+as it judges the issuer, with one exception: an mdoc list anchored on the certificate its MSO reference names is
+vouched for by that certificate, so its signer's anchor is that certificate and its `TrustListSource` is null. The
+signer can be a party other than the issuer, under another anchor, so a record that names only the issuer's anchor
+leaves the revocation answer unattributed. Its signing certificate is named under the rule above. Whether the
+signer's own certificate was checked against a CRL is not recorded.
+
+Read an empty list as "there was nothing to check" and null as "this result makes no claim about revocation":
+either status checking was off or the credential failed before its status was due. A `crl` check reading
+`not_established` on a passing result is the one a reviewer most needs: the chain was trusted although its status
+was never established, which an anchor that does not require status allows.
 
 **Two things to weigh before you populate them.** `source` is a label, not a location: the built-in
 `TrustListLoader` passes the path or URL you hand it straight through, so the string can be a server
@@ -655,7 +671,7 @@ the id, and a cache holding either would outlive the session. So do the start pa
 object, the two responses that do carry `state`: a cache serving either to a second visitor would give
 two people one session.
 
-Both also narrow two things.
+Both also narrow what follows.
 
 **Every failure message is replaced**, with `VerificationError.Code` left intact. The code is the stable
 part a caller acts on; the message is prose written by whoever produced the failure, and it has been
@@ -682,6 +698,12 @@ part a caller acts on, and the token still says that.
 `undisclosed` and `null` are different answers. `undisclosed` means a list produced this verdict and is
 not named here. `null` means no attribution is available, which covers both "no list was consulted" and
 "the resolver in use reports no source", and those two cannot be told apart.
+
+**A revocation check keeps only its mechanism and outcome.** Its list's uri goes: a status list covers one
+issuer's batch of credentials rather than everything under a root, so its uri narrows down whose credential it
+was, as a signing certificate does. Its signer goes whole, because a list signer's anchor can be the signer's own
+certificate (an MSO reference may name it or you may pin a status signer), so its thumbprint would carry the
+same information. Read both from the result you store.
 
 The anchor subject and thumbprint are **not** narrowed. The caller's own credential is what produced them,
 so they name the one anchor that caller has just proved it chains to, rather than the set you hold. Note

@@ -39,6 +39,7 @@ public sealed class CertificateRevocationTests : IDisposable
 
         Assert.True(status.Trusted, status.Reason);
         Assert.Empty(_server.Requested);
+        Assert.Null(status.CertificateRevocation);
     }
 
     [Fact]
@@ -52,6 +53,7 @@ public sealed class CertificateRevocationTests : IDisposable
         Assert.True(status.Trusted, status.Reason);
         Assert.Contains("root.crl", _server.Requested);
         Assert.Contains("intermediate.crl", _server.Requested);
+        Assert.Equal(RevocationOutcome.Good, status.CertificateRevocation);
     }
 
     [Fact]
@@ -102,6 +104,7 @@ public sealed class CertificateRevocationTests : IDisposable
         Assert.False(status.Trusted);
         Assert.Contains($"'{pki.Leaf.Subject}' is revoked", status.Reason, StringComparison.Ordinal);
         Assert.Equal(pki.Root.Subject, status.TrustAnchorSubject);
+        Assert.Equal(RevocationOutcome.Revoked, status.CertificateRevocation);
     }
 
     [Fact]
@@ -126,6 +129,7 @@ public sealed class CertificateRevocationTests : IDisposable
         Assert.False(status.Trusted);
         Assert.Contains("could not be established", status.Reason, StringComparison.Ordinal);
         Assert.NotEmpty(_server.Requested);
+        Assert.Equal(RevocationOutcome.NotEstablished, status.CertificateRevocation);
     }
 
     [Fact]
@@ -137,6 +141,8 @@ public sealed class CertificateRevocationTests : IDisposable
 
         Assert.True(status.Trusted, status.Reason);
         Assert.NotEmpty(_server.Requested);
+        // Trusted while the record still says the status was never established: this is what it exists to keep.
+        Assert.Equal(RevocationOutcome.NotEstablished, status.CertificateRevocation);
     }
 
     [Theory]
@@ -151,6 +157,7 @@ public sealed class CertificateRevocationTests : IDisposable
 
         Assert.Equal(trusted, status.Trusted);
         Assert.Empty(_server.Requested);
+        Assert.Equal(RevocationOutcome.NotEstablished, status.CertificateRevocation);
     }
 
     [Theory]
@@ -200,6 +207,22 @@ public sealed class CertificateRevocationTests : IDisposable
         await Task.Delay(TimeSpan.FromMilliseconds(500));
 
         Assert.False(status.Trusted);
+        Assert.Empty(_server.Requested);
+        Assert.Null(status.CertificateRevocation);
+    }
+
+    [Fact]
+    public async Task A_pinned_leaf_builds_no_chain_so_reports_no_crl_check()
+    {
+        using var pki = Pki();
+        Serve(pki, revokeLeaf: true);
+        var resolver = new StaticTrustListResolver([Issuer], "static", [pki.Leaf], null,
+            new CertificateRevocationPolicy { FetchTimeout = TimeSpan.FromSeconds(2), HttpClient = Loopback });
+
+        var status = await resolver.ResolveAsync(Issuer, pki.Presented);
+
+        Assert.True(status.Trusted, status.Reason);
+        Assert.Null(status.CertificateRevocation);
         Assert.Empty(_server.Requested);
     }
 

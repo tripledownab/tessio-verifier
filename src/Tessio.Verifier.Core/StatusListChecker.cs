@@ -34,14 +34,21 @@ internal sealed class StatusListChecker
 
     /// <summary>A validated, decompressed status list, keyed by the uri it was fetched from.</summary>
     /// <remarks>
+    /// <para>
     /// It carries NO credential issuer. What validation established is that this token is authentic,
     /// anchors on a configured anchor, and names this uri in its <c>sub</c>. None of those depend on
     /// which credential pointed here, and the index being read comes from the credential rather than
     /// from the cache. Keeping an issuer here while keying the dictionary on the uri alone also made
     /// the cache useless the moment a Status Issuer served one list for several credential issuers:
     /// each one missed the other's entry and then overwrote it, so every check re-fetched.
+    /// </para>
+    /// <para>
+    /// It does carry the token's SIGNER as judged when the list was validated, which is a fact about the
+    /// token rather than about any credential. A check answered from the cache rests on that judgement,
+    /// so it reports it (<see cref="RevocationCheck.Signer"/>).
+    /// </para>
     /// </remarks>
-    private sealed record CachedList(int Bits, byte[] List);
+    private sealed record CachedList(int Bits, byte[] List, IssuerInfo Signer);
 
     private readonly StatusListCache<CachedList> _cache = new();
     private readonly HttpClient _httpClient;
@@ -69,7 +76,8 @@ internal sealed class StatusListChecker
 
     /// <summary>
     /// Checks the credential's status when a <c>status</c> claim is present. Returns accumulated
-    /// policy errors; an empty list means valid (or no status claim to check).
+    /// policy errors (empty meaning valid or no status claim to check) and the check that ran. The check is
+    /// null when there was no status claim.
     /// </summary>
     /// <param name="payload">The processed credential payload.</param>
     /// <param name="ct">Cancellation token.</param>
@@ -87,11 +95,11 @@ internal sealed class StatusListChecker
     /// the resolver only what belongs to the deployment's own purpose.
     /// </para>
     /// </remarks>
-    public async Task<List<VerificationError>> CheckAsync(JsonObject payload, CancellationToken ct)
+    public async Task<(List<VerificationError> Errors, RevocationCheck? Check)> CheckAsync(JsonObject payload, CancellationToken ct)
     {
         if (!payload.TryGetPropertyValue("status", out var statusNode))
         {
-            return [];
+            return ([], null);
         }
 
         // SPEC: §6.2 — "status": {"status_list": {"idx": <non-negative int>, "uri": <string>}}.
@@ -108,10 +116,30 @@ internal sealed class StatusListChecker
             ? uriNode.GetValue<string>()
             : null;
 
+        // A status claim without a status_list object names no mechanism this library reads.
+        var mechanism = statusList is null ? null : RevocationMechanism.TokenStatusList;
         if (idx < 0 || uri is null)
         {
-            return [Error(ErrorCodes.StatusInvalid, "The status claim carries no valid status_list.idx/uri.")];
+            return Checked(mechanism, uri, [Error(ErrorCodes.StatusInvalid, "The status claim carries no valid status_list.idx/uri.")], null);
         }
+
+        var (errors, signer) = await CheckListAsync(uri, idx, ct).ConfigureAwait(false);
+        return Checked(mechanism, uri, errors, signer);
+    }
+
+    private static (List<VerificationError>, RevocationCheck) Checked(
+        string? mechanism, string? uri, List<VerificationError> errors, IssuerInfo? signer) =>
+        (errors, new RevocationCheck
+        {
+            Mechanism = mechanism,
+            Outcome = RevocationCheck.OutcomeOf(errors),
+            Uri = uri,
+            Signer = signer,
+        });
+
+    /// <summary>The errors the list at <paramref name="uri"/> gives index <paramref name="idx"/> and its signer as judged.</summary>
+    private async Task<(List<VerificationError> Errors, IssuerInfo? Signer)> CheckListAsync(string uri, long idx, CancellationToken ct)
+    {
 
         // HTTPS, which is the bar JWT VC Issuer Metadata resolution already holds in IssuerKeyResolver.
         // A status list says whether a credential is still valid, so fetching one in clear lets anyone
@@ -123,12 +151,12 @@ internal sealed class StatusListChecker
         // silent: an http:// list is retrieved perfectly well and the answer is whatever the network said.
         if (!Uri.TryCreate(uri, UriKind.Absolute, out var statusUri) || statusUri.Scheme != Uri.UriSchemeHttps)
         {
-            return [Error(ErrorCodes.StatusInvalid, $"The status list uri '{uri}' is not an HTTPS URI.")];
+            return ([Error(ErrorCodes.StatusInvalid, $"The status list uri '{uri}' is not an HTTPS URI.")], null);
         }
 
         if (_cache.Get(uri, _clock.GetUtcNow()) is { } cached)
         {
-            return StatusListValues.Evaluate(cached.Bits, cached.List, idx);
+            return (StatusListValues.Evaluate(cached.Bits, cached.List, idx), cached.Signer);
         }
 
         string statusListJwt;
@@ -146,29 +174,29 @@ internal sealed class StatusListChecker
             // asks to stop, and is not an unreachable list.
             ct.ThrowIfCancellationRequested();
             // Fail closed: an unreachable status list means the revocation state is unknown.
-            return [Error(ErrorCodes.StatusUnresolvable, $"The status list at '{uri}' could not be retrieved: {e.Message}")];
+            return ([Error(ErrorCodes.StatusUnresolvable, $"The status list at '{uri}' could not be retrieved: {e.Message}")], null);
         }
 
         return await ValidateStatusListTokenAsync(statusListJwt, uri, idx, ct).ConfigureAwait(false);
     }
 
-    private async Task<List<VerificationError>> ValidateStatusListTokenAsync(
+    private async Task<(List<VerificationError> Errors, IssuerInfo? Signer)> ValidateStatusListTokenAsync(
         string statusListJwt, string uri, long idx, CancellationToken ct)
     {
         if (!CompactJwt.TryParse(statusListJwt, out var token))
         {
-            return [Error(ErrorCodes.StatusInvalid, "The status list response is not a well-formed JWT.")];
+            return ([Error(ErrorCodes.StatusInvalid, "The status list response is not a well-formed JWT.")], null);
         }
 
         // SPEC: §5.1 — typ MUST be statuslist+jwt.
         if (!string.Equals(token.Typ, StatusListTyp, StringComparison.Ordinal))
         {
-            return [Error(ErrorCodes.StatusInvalid, $"Status list token typ is '{token.Typ}'; expected '{StatusListTyp}'.")];
+            return ([Error(ErrorCodes.StatusInvalid, $"Status list token typ is '{token.Typ}'; expected '{StatusListTyp}'.")], null);
         }
 
         if (!SdJwtConstants.AllowedAlgorithms.Contains(token.Alg))
         {
-            return [Error(ErrorCodes.StatusInvalid, $"Status list token algorithm '{token.Alg}' is not permitted.")];
+            return ([Error(ErrorCodes.StatusInvalid, $"Status list token algorithm '{token.Alg}' is not permitted.")], null);
         }
 
         // Identified from the token alone. Its keys are fetched only once the signer is trusted, below.
@@ -181,11 +209,11 @@ internal sealed class StatusListChecker
         catch (SdJwtProcessingException e) when (e.Code == ErrorCodes.StructureInvalid)
         {
             // A token that is not well-formed is not one whose signer is unknown: it is answered as malformed.
-            return [Error(ErrorCodes.StatusInvalid, $"The status list token is malformed: {e.Message}")];
+            return ([Error(ErrorCodes.StatusInvalid, $"The status list token is malformed: {e.Message}")], null);
         }
         catch (SdJwtProcessingException e)
         {
-            return [Error(ErrorCodes.StatusUnresolvable, $"The status list signer's key could not be resolved: {e.Message}")];
+            return ([Error(ErrorCodes.StatusUnresolvable, $"The status list signer's key could not be resolved: {e.Message}")], null);
         }
 
         // Two things make a status list token ours to believe, and neither is its issuer identifier.
@@ -232,19 +260,28 @@ internal sealed class StatusListChecker
         if (trustFailure is not null)
         {
             // A trust seam may do network I/O. Fail closed and name the cause, as TrustSeam explains.
-            return [Error(ErrorCodes.StatusUnresolvable, $"The status list signer's trust could not be resolved: {trustFailure.Message}")];
+            return ([Error(ErrorCodes.StatusUnresolvable, $"The status list signer's trust could not be resolved: {trustFailure.Message}")], null);
         }
+
+        // The signer a revocation check reports. A refused signer is reported as the seam judged it. A trusted one is
+        // reported untrusted and with no anchor until the token's signature verifies against its key, as the
+        // credential's issuer is on the same failure: before that, nothing shows the token came from that signer.
+        // Anyone can put a trusted signer's certificate in a header. Once it verifies, the judgement stands and the
+        // certificate it rests on is named, below.
+        var judged = SdJwtVcVerifier.IssuerInfoFrom(resolution, trust);
+        var signer = trust.Trusted
+            ? judged with { Trusted = false, TrustListSource = null, TrustAnchorSubject = null, TrustAnchorThumbprint = null }
+            : judged;
+        (List<VerificationError>, IssuerInfo) Fail(VerificationError error) => ([error], signer);
 
         if (!trust.Trusted)
         {
-            return
-            [
+            return Fail(
                 Error(
                     TrustSeam.RefusalCode(trust, ErrorCodes.StatusInvalid),
                     trust.Reason is null
                         ? $"The status list token's signer '{resolution.Issuer}' is not trusted."
-                        : $"The status list token's signer is not trusted: {trust.Reason}"),
-            ];
+                        : $"The status list token's signer is not trusted: {trust.Reason}"));
         }
 
         // AFTER the trust verdict, as for the credential's own issuer: on the metadata route this
@@ -255,7 +292,7 @@ internal sealed class StatusListChecker
         }
         catch (SdJwtProcessingException e)
         {
-            return [Error(ErrorCodes.StatusUnresolvable, $"The status list signer's key could not be resolved: {e.Message}")];
+            return Fail(Error(ErrorCodes.StatusUnresolvable, $"The status list signer's key could not be resolved: {e.Message}"));
         }
 
         var validation = await new JsonWebTokenHandler().ValidateTokenAsync(statusListJwt, new TokenValidationParameters
@@ -270,13 +307,16 @@ internal sealed class StatusListChecker
 
         if (!validation.IsValid)
         {
-            return [Error(ErrorCodes.StatusInvalid, "The status list token signature does not verify.")];
+            return Fail(Error(ErrorCodes.StatusInvalid, "The status list token signature does not verify."));
         }
+
+        // Its key has verified the token, so the certificate it rests on can be named, by the rule every verdict uses.
+        signer = SigningCertificate.Name(judged, trust, resolution.CertificateChain);
 
         // SPEC: §8.3 — sub MUST equal the uri referenced by the credential.
         if (!token.TryGetClaim("sub", out var subClaim) || !string.Equals(subClaim.Value, uri, StringComparison.Ordinal))
         {
-            return [Error(ErrorCodes.StatusInvalid, "The status list token sub does not match the referenced uri.")];
+            return Fail(Error(ErrorCodes.StatusInvalid, "The status list token sub does not match the referenced uri."));
         }
 
         // Read from the JSON itself rather than from the handler's claims, which turn a string "300.5" and the
@@ -286,7 +326,7 @@ internal sealed class StatusListChecker
         using var payloadDoc = ParseStrict(token.EncodedPayload);
         if (payloadDoc is null)
         {
-            return [Error(ErrorCodes.StatusInvalid, $"The status list token payload is not JSON with {StrictJson.Accepts}.")];
+            return Fail(Error(ErrorCodes.StatusInvalid, $"The status list token payload is not JSON with {StrictJson.Accepts}."));
         }
 
         var claims = payloadDoc.RootElement;
@@ -294,7 +334,7 @@ internal sealed class StatusListChecker
         // SPEC: §5.1 — iat is REQUIRED, and §8.3 step 3b says to "Check for the existence of the required claims".
         if (!claims.TryGetProperty("iat", out var iat))
         {
-            return [Error(ErrorCodes.StatusInvalid, "The status list token lacks the required iat claim.")];
+            return Fail(Error(ErrorCodes.StatusInvalid, "The status list token lacks the required iat claim."));
         }
 
         // iat, exp and nbf are NumericDates (RFC 7519 section 2), so JSON numbers. A string is refused rather than
@@ -307,7 +347,7 @@ internal sealed class StatusListChecker
             || (hasExp && !UnixTime.TryFromNumericDate(exp, out expiry))
             || (hasNbf && !UnixTime.TryFromNumericDate(nbf, out notBefore)))
         {
-            return [Error(ErrorCodes.StatusInvalid, "The status list token carries an iat, exp or nbf that is not a number.")];
+            return Fail(Error(ErrorCodes.StatusInvalid, "The status list token carries an iat, exp or nbf that is not a number."));
         }
 
         // SPEC: §5.1 — ttl, if present, "MUST be a positive number encoded in JSON as a number". Refused
@@ -317,7 +357,7 @@ internal sealed class StatusListChecker
         {
             if (!TryReadPositiveSeconds(ttl, out var seconds))
             {
-                return [Error(ErrorCodes.StatusInvalid, "The status list token's ttl is not a positive number.")];
+                return Fail(Error(ErrorCodes.StatusInvalid, "The status list token's ttl is not a positive number."));
             }
 
             ttlSeconds = seconds;
@@ -328,7 +368,7 @@ internal sealed class StatusListChecker
         DateTimeOffset? expiresAt = hasExp ? expiry : null;
         if (hasExp && now - _clockSkew >= expiry)
         {
-            return [Error(ErrorCodes.StatusUnresolvable, "The status list token is expired; current status is unknown.")];
+            return Fail(Error(ErrorCodes.StatusUnresolvable, "The status list token is expired; current status is unknown."));
         }
 
         // SPEC: §5.1 — "Relying Parties MUST reject JWTs that are not valid in all other respects per "JSON Web
@@ -336,7 +376,7 @@ internal sealed class StatusListChecker
         // validation is off above, so it is checked here, answered as the mdoc path answers a list not valid yet.
         if (hasNbf && now + _clockSkew < notBefore)
         {
-            return [Error(ErrorCodes.StatusUnresolvable, "The status list token is not valid yet; current status is unknown.")];
+            return Fail(Error(ErrorCodes.StatusUnresolvable, "The status list token is not valid yet; current status is unknown."));
         }
 
         // SPEC: §4.2 — status_list: { "bits": 1|2|4|8, "lst": base64url(zlib-deflate(bytes)) }. The kinds are
@@ -351,7 +391,7 @@ internal sealed class StatusListChecker
             || !StatusListValues.IsAllowedBits(bits)
             || lstProp.ValueKind != JsonValueKind.String)
         {
-            return [Error(ErrorCodes.StatusInvalid, "The status list token carries no valid status_list claim.")];
+            return Fail(Error(ErrorCodes.StatusInvalid, "The status list token carries no valid status_list claim."));
         }
 
         byte[] compressed;
@@ -361,17 +401,17 @@ internal sealed class StatusListChecker
         }
         catch (FormatException)
         {
-            return [Error(ErrorCodes.StatusInvalid, "The status list bitstring could not be decompressed.")];
+            return Fail(Error(ErrorCodes.StatusInvalid, "The status list bitstring could not be decompressed."));
         }
 
         var (decompressed, decompressFailure) = await StatusListValues.DecompressAsync(compressed, ct).ConfigureAwait(false);
         if (decompressed is null)
         {
-            return [decompressFailure!];
+            return Fail(decompressFailure!);
         }
 
-        CacheList(uri, bits, decompressed, ttlSeconds, expiresAt);
-        return StatusListValues.Evaluate(bits, decompressed, idx);
+        CacheList(uri, new CachedList(bits, decompressed, signer), ttlSeconds, expiresAt);
+        return (StatusListValues.Evaluate(bits, decompressed, idx), signer);
     }
 
     /// <summary>
@@ -379,12 +419,11 @@ internal sealed class StatusListChecker
     /// by the token's <c>ttl</c> claim (the issuer's cache ceiling, SPEC §8.3 step 4d and §13.7) and
     /// capped by its <c>exp</c>. A non-positive lifetime disables caching for this list.
     /// </summary>
-    private void CacheList(
-        string uri, int bits, byte[] list, long? ttlSeconds, DateTimeOffset? expiresAt)
+    private void CacheList(string uri, CachedList list, long? ttlSeconds, DateTimeOffset? expiresAt)
     {
         var now = _clock.GetUtcNow();
         var until = StatusListValues.CacheUntil(now, _cacheDuration, ttlSeconds, expiresAt);
-        _cache.Set(uri, new CachedList(bits, list), until, now);
+        _cache.Set(uri, list, until, now);
     }
 
     /// <summary>

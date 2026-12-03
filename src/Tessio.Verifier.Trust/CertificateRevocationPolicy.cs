@@ -57,6 +57,12 @@ namespace Tessio.Verifier.Trust;
 /// CRL must be signed by the key of the certificate's own issuer.
 /// </para>
 /// <para>
+/// <b>What a verdict reports.</b> What the chain's CRLs said, good, revoked or not established, is on the verdict
+/// whether or not it refused (<see cref="IssuerTrustStatus.CertificateRevocation"/>). The verifiers copy it into
+/// the result. A chain trusted under an anchor that does not require status is how a status that was never
+/// established reaches a passing result.
+/// </para>
+/// <para>
 /// <b>A chosen verification time</b> governs the certificates' own validity windows, not which CRL is
 /// read. Revocation is judged against the CRLs current at the time of the check.
 /// </para>

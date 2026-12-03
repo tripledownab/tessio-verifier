@@ -208,10 +208,10 @@ public sealed class StaticTrustListResolver : ITrustListResolver
                 null);
         }
 
-        var (anchored, because, anchor) = await ChainAnchorsOnConfiguredRootAsync(x5c, ct).ConfigureAwait(false);
+        var (anchored, because, anchor, revocation) = await ChainAnchorsOnConfiguredRootAsync(x5c, ct).ConfigureAwait(false);
         if (anchored)
         {
-            return Trusted(anchor);
+            return Trusted(anchor) with { CertificateRevocation = revocation };
         }
 
         // DO NOT SAY "does not anchor" WHEN IT DID. A pinned certificate that matched by bytes and then
@@ -226,7 +226,7 @@ public sealed class StaticTrustListResolver : ITrustListResolver
             : NotTrusted(
                 $"The certificate chain presented by '{issuer}' anchors on a configured trust anchor but "
                 + $"cannot be relied on. {because}",
-                anchor);
+                anchor) with { CertificateRevocation = revocation };
     }
 
     /// <summary>
@@ -265,9 +265,10 @@ public sealed class StaticTrustListResolver : ITrustListResolver
     /// <summary>
     /// Whether the chain anchors, and when it does not, what the platform said. "Does not anchor" on
     /// its own sends the reader hunting for a wrong certificate when the real cause is often a
-    /// validity window, a missing basic-constraints flag or an unsupported critical extension.
+    /// validity window, a missing basic-constraints flag or an unsupported critical extension. With them, what the
+    /// chain's CRLs said, null where none were checked.
     /// </summary>
-    private async Task<(bool Anchored, string? Because, MatchedAnchor? Anchor)> ChainAnchorsOnConfiguredRootAsync(
+    private async Task<(bool Anchored, string? Because, MatchedAnchor? Anchor, string? Revocation)> ChainAnchorsOnConfiguredRootAsync(
         ReadOnlyMemory<byte>[] x5c, CancellationToken ct)
     {
         var certificates = x5c.Select(der => DerCertificate.Load(der.ToArray())).ToList();
@@ -310,7 +311,8 @@ public sealed class StaticTrustListResolver : ITrustListResolver
                         ? null
                         : $"The pinned certificate '{leaf.Subject}' is outside its own validity window "
                           + $"({leaf.NotBefore.ToUniversalTime():u} to {leaf.NotAfter.ToUniversalTime():u}).",
-                    MatchedAnchor.From(pinned));
+                    MatchedAnchor.From(pinned),
+                    null);
             }
 
             // THE SAME INSTANT THE PINNED BRANCH ABOVE USES. X509Chain reads the system clock unless
@@ -351,10 +353,10 @@ public sealed class StaticTrustListResolver : ITrustListResolver
                         + "certificate that is not in it. Trust anchor attribution cannot be relied on in "
                         + "this process.");
 
-                var revoked = _crls is null
-                    ? null
+                var (refused, outcome) = _crls is null
+                    ? (null, null)
                     : await RevocationRefusalAsync(_crls, chain, configured, ct).ConfigureAwait(false);
-                return (revoked is null, revoked, MatchedAnchor.From(configured));
+                return (refused is null, refused, MatchedAnchor.From(configured), outcome);
             }
 
             var status = string.Join("; ", chain.ChainStatus
@@ -388,6 +390,7 @@ public sealed class StaticTrustListResolver : ITrustListResolver
                     : string.Empty)
                 + ConfiguredAnchorsDump()
                 + LeafDump(leaf),
+                null,
                 null);
         }
         finally
@@ -430,10 +433,11 @@ public sealed class StaticTrustListResolver : ITrustListResolver
     }
 
     /// <summary>
-    /// Why a chain that anchored must still be refused for its revocation status. Null when it may be
-    /// relied on. See <see cref="CertificateRevocationPolicy"/> for the rules.
+    /// Why a chain that anchored must still be refused for its revocation status (null when it may be
+    /// relied on) and what its CRLs said (<see cref="IssuerTrustStatus.CertificateRevocation"/>). See
+    /// <see cref="CertificateRevocationPolicy"/> for the rules.
     /// </summary>
-    private async Task<string?> RevocationRefusalAsync(
+    private async Task<(string? Refusal, string Outcome)> RevocationRefusalAsync(
         CrlChecker crls, X509Chain chain, X509Certificate2 anchor, CancellationToken ct)
     {
         // Every element but the last, the anchor: nothing above it can revoke it. Each is checked against
@@ -468,7 +472,7 @@ public sealed class StaticTrustListResolver : ITrustListResolver
             if (answer == CrlAnswer.Revoked)
             {
                 ct.ThrowIfCancellationRequested();
-                return $"The certificate '{certificate.Subject}' is revoked.";
+                return ($"The certificate '{certificate.Subject}' is revoked.", RevocationOutcome.Revoked);
             }
 
             if (answer == CrlAnswer.Unknown)
@@ -479,10 +483,14 @@ public sealed class StaticTrustListResolver : ITrustListResolver
 
         // A caller that has given up gets no verdict, even one the CRLs in hand would allow.
         ct.ThrowIfCancellationRequested();
+        if (unestablished is null)
+        {
+            return (null, RevocationOutcome.Good);
+        }
+
         var required = _anchorsRequiringStatus.Exists(a => a.RawData.AsSpan().SequenceEqual(anchor.RawData));
-        return unestablished is not null && required
-            ? $"The revocation status of {unestablished} could not be established."
-            : null;
+        return (required ? $"The revocation status of {unestablished} could not be established." : null,
+            RevocationOutcome.NotEstablished);
     }
 
     /// <summary>

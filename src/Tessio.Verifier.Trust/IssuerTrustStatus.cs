@@ -6,8 +6,8 @@ namespace Tessio.Verifier.Trust;
 /// <remarks>
 /// FROZEN contract (contracts-v0). Forward-compatible: new optional inputs may be added as init-only
 /// properties, which is how <see cref="TrustAnchorSubject"/>, <see cref="TrustAnchorThumbprint"/>,
-/// <see cref="TrustAnchorIsConfiguredCertificate"/>, <see cref="TrustListExpired"/> and <see cref="TrustAnchorRefused"/> arrived. No existing
-/// member changes.
+/// <see cref="TrustAnchorIsConfiguredCertificate"/>, <see cref="TrustListExpired"/>, <see cref="TrustAnchorRefused"/> and
+/// <see cref="CertificateRevocation"/> arrived. No existing member changes.
 /// </remarks>
 public sealed record IssuerTrustStatus
 {
@@ -115,4 +115,26 @@ public sealed record IssuerTrustStatus
     /// construction still compiles unchanged and still reports <c>issuer_untrusted</c>.</para>
     /// </remarks>
     public bool TrustAnchorRefused { get; init; }
+
+    /// <summary>
+    /// What the CRLs of the chain this verdict built say, one of <see cref="RevocationOutcome.Good"/>,
+    /// <see cref="RevocationOutcome.Revoked"/> or <see cref="RevocationOutcome.NotEstablished"/>. Null when no CRL was
+    /// checked.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The verifiers copy it into the result's revocation checks, so a passing result can say its issuer's chain was
+    /// checked and found good. It can also say the chain's status could not be established under an anchor that does
+    /// not require it (<see cref="CertificateRevocationPolicy.AnchorsRequiringStatus"/>). Without this field that case
+    /// passes without a word.
+    /// </para>
+    /// <para>
+    /// Null on the identifier route, for a pinned certificate (which builds no chain) and for a chain that did not
+    /// anchor. Null too wherever the resolver checks no CRLs, which is every <see cref="StaticTrustListResolver"/>
+    /// built without a <see cref="CertificateRevocationPolicy"/>. A resolver that checks revocation some other way may set
+    /// it too.
+    /// </para>
+    /// <para>Init-only and optional, so every existing construction still compiles unchanged.</para>
+    /// </remarks>
+    public string? CertificateRevocation { get; init; }
 }

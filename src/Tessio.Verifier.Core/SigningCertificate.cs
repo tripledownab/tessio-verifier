@@ -38,7 +38,19 @@ internal static class SigningCertificate
     /// <exception cref="CryptographicException">The first certificate is not exactly one certificate.</exception>
     public static IssuerInfo Name(IssuerInfo issuer, IssuerTrustStatus trust, IReadOnlyList<ReadOnlyMemory<byte>> chain)
     {
-        if (!trust.Trusted || !trust.TrustAnchorIsConfiguredCertificate || chain.Count == 0)
+        return trust.Trusted && trust.TrustAnchorIsConfiguredCertificate ? NameFirst(issuer, chain) : issuer;
+    }
+
+    /// <summary>
+    /// <paramref name="issuer"/> naming <paramref name="chain"/>'s first certificate, for a chain this library itself
+    /// verified certificate by certificate, by bytes, up to the anchor it relied on. That build already says the first
+    /// certificate was the one relied on, so no resolver's word is needed. Unchanged when there is no chain.
+    /// </summary>
+    /// <remarks>An MSO revocation list anchored on the certificate its MSO reference names is the one such case.</remarks>
+    /// <exception cref="CryptographicException">The first certificate is not exactly one certificate.</exception>
+    public static IssuerInfo NameFirst(IssuerInfo issuer, IReadOnlyList<ReadOnlyMemory<byte>> chain)
+    {
+        if (chain.Count == 0)
         {
             return issuer;
         }

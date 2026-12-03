@@ -48,6 +48,9 @@ internal sealed class FakeTrustListResolver : ITrustListResolver
     /// </summary>
     public bool AnchorIsConfiguredCertificate { get; set; }
 
+    /// <summary>What every verdict reports its chain's CRLs said (<see cref="IssuerTrustStatus.CertificateRevocation"/>). Null, the default, checked none.</summary>
+    public string? CertificateRevocation { get; set; }
+
     public Task<IssuerTrustStatus> ResolveAsync(string issuer, ReadOnlyMemory<byte>[] x5c, CancellationToken ct = default)
     {
         SeenIssuer = issuer;
@@ -67,6 +70,7 @@ internal sealed class FakeTrustListResolver : ITrustListResolver
             TrustListExpired = !trusted && ListExpired,
             TrustAnchorRefused = AnchorRefused && (!trusted || AnchorRefusedEvenWhenTrusted),
             TrustAnchorIsConfiguredCertificate = AnchorIsConfiguredCertificate,
+            CertificateRevocation = CertificateRevocation,
         });
     }
 }
