@@ -1,5 +1,6 @@
 // What belongs here: the DCQL Trusted Authorities Query, added to a query the other builders made or a
 // caller wrote by hand.
+using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text.Json.Nodes;
 using Microsoft.IdentityModel.Tokens;
@@ -49,7 +50,8 @@ public static partial class Dcql
     /// <exception cref="ArgumentException">
     /// The query has no credentials, a credential is not an object or already names trusted
     /// authorities, no certificate is given, or a certificate is null, lacks the key identifier it would
-    /// contribute, carries an empty one, or repeats an extension.
+    /// contribute, carries an empty one, repeats an extension, or carries one of those it reads that does not
+    /// decode.
     /// </exception>
     /// <exception cref="System.Text.Json.JsonException">The query is not JSON.</exception>
     public static string WithTrustedAuthorities(
@@ -69,7 +71,7 @@ public static partial class Dcql
         foreach (var certificate in trustedIssuerCertificates)
         {
             var keyIdentifier = KeyIdentifier(certificate) ?? throw new ArgumentException(
-                "A trusted issuer certificate is missing, repeats an extension, or lacks the non-empty key identifier it would contribute: a Subject Key Identifier for a CA certificate, an Authority Key Identifier for any other.",
+                "A trusted issuer certificate is missing, repeats an extension, carries a BasicConstraints or key identifier that does not decode, or lacks the non-empty key identifier it would contribute: a Subject Key Identifier for a CA certificate, an Authority Key Identifier for any other.",
                 nameof(trustedIssuerCertificates));
 
             // Two certificates with one key identifier name one authority, so it is listed once.
@@ -115,10 +117,29 @@ public static partial class Dcql
     /// Identifier, base64url, or null when the certificate lacks it, carries an empty one, or is malformed.
     /// </summary>
     /// <remarks>
+    /// <para>
     /// CA status is read from BasicConstraints alone, which RFC 5280 section 4.2.1.9 has conforming CAs
     /// include "in all CA certificates": a CA certificate without it is taken for an end entity.
+    /// </para>
+    /// <para>
+    /// Malformed includes an extension whose value does not decode. The platform decodes one when its value is
+    /// read and throws <see cref="CryptographicException"/> there, which would otherwise escape the
+    /// <see cref="ArgumentException"/> the public method documents.
+    /// </para>
     /// </remarks>
     private static string? KeyIdentifier(X509Certificate2? certificate)
+    {
+        try
+        {
+            return KeyIdentifierOrThrow(certificate);
+        }
+        catch (CryptographicException)
+        {
+            return null;
+        }
+    }
+
+    private static string? KeyIdentifierOrThrow(X509Certificate2? certificate)
     {
         if (certificate is null)
         {
