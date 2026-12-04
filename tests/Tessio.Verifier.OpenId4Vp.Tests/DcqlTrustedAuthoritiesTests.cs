@@ -201,6 +201,34 @@ public sealed class DcqlTrustedAuthoritiesTests
             () => Dcql.WithTrustedAuthorities(Dcql.SdJwtVc("urn:eudi:pid:1", "age_over_18"), [repeating])).ParamName);
     }
 
+    // .NET decodes an extension when its value is read, so a malformed one throws CryptographicException there.
+    // It is refused as the method documents instead, so a caller handling ArgumentException handles it.
+    [Theory]
+    [InlineData(true, "2.5.29.14")]   // a CA whose Subject Key Identifier is not an OCTET STRING
+    [InlineData(false, "2.5.29.35")]  // an end entity whose Authority Key Identifier is not a SEQUENCE
+    [InlineData(true, "2.5.29.19")]   // a certificate whose BasicConstraints is not a SEQUENCE
+    public void A_certificate_with_a_malformed_extension_it_reads_is_refused(bool withSubjectKeyIdentifier, string malformedOid)
+    {
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var request = new CertificateRequest("CN=Malformed", key, HashAlgorithmName.SHA256);
+        if (malformedOid != "2.5.29.19")
+        {
+            request.CertificateExtensions.Add(new X509BasicConstraintsExtension(withSubjectKeyIdentifier, false, 0, true));
+        }
+
+        if (withSubjectKeyIdentifier && malformedOid != "2.5.29.14")
+        {
+            request.CertificateExtensions.Add(new X509SubjectKeyIdentifierExtension(SubjectKeyIdentifier, false));
+        }
+
+        // A DER NULL, which none of these three extensions can decode.
+        request.CertificateExtensions.Add(new X509Extension(malformedOid, [0x05, 0x00], false));
+        using var malformed = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
+
+        Assert.Equal("trustedIssuerCertificates", Assert.Throws<ArgumentException>(
+            () => Dcql.WithTrustedAuthorities(Dcql.SdJwtVc("urn:eudi:pid:1", "age_over_18"), [malformed])).ParamName);
+    }
+
     private static X509Certificate2 CertificateAuthority(ECDsa key, byte[]? subjectKeyIdentifier = null)
     {
         var request = new CertificateRequest("CN=Test IACA", key, HashAlgorithmName.SHA256);
