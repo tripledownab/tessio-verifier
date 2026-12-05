@@ -367,9 +367,7 @@ public sealed class StaticTrustListResolver : ITrustListResolver
             // cause is almost always a certificate authority that was regenerated under the same
             // distinguished name with a new key: the leaf points at the old key, the anchor holds the
             // new one, and comparing subjects alone makes that look like it should have worked.
-            var wantedKey = leaf.Extensions
-                .OfType<X509AuthorityKeyIdentifierExtension>()
-                .FirstOrDefault()?.KeyIdentifier;
+            var wantedKey = AuthorityKeyIdentifierText(leaf);
 
             // EVERYTHING BELOW IS ABOUT THE CALLER'S OWN CERTIFICATE. What this deployment holds is
             // added only on request, because the reason travels to the caller.
@@ -384,7 +382,7 @@ public sealed class StaticTrustListResolver : ITrustListResolver
                 && !top.SubjectName.RawData.AsSpan().SequenceEqual(top.IssuerName.RawData);
             return (false,
                 $"{status} The chain's leaf names its issuer as '{leaf.Issuer}'. "
-                + $"Leaf's authority key id: {(wantedKey is null ? "none" : Convert.ToHexString(wantedKey.Value.Span))}."
+                + $"Leaf's authority key id: {wantedKey}."
                 + (endsBelowARoot
                     ? $" The chain carries no certificate above '{top.Subject}', whose issuer is '{top.Issuer}'."
                     : string.Empty)
@@ -491,6 +489,29 @@ public sealed class StaticTrustListResolver : ITrustListResolver
         var required = _anchorsRequiringStatus.Exists(a => a.RawData.AsSpan().SequenceEqual(anchor.RawData));
         return (required ? $"The revocation status of {unestablished} could not be established." : null,
             RevocationOutcome.NotEstablished);
+    }
+
+    /// <summary>
+    /// The presented leaf's Authority Key Identifier as the refusal's explanation gives it: hex, "none" when the leaf
+    /// has none, or "not decodable" when the extension does not decode.
+    /// </summary>
+    /// <remarks>
+    /// The platform decodes the extension only when its value is read, and a presented certificate is outside input:
+    /// one that does not decode is refused like any chain that does not anchor, not thrown out of
+    /// <see cref="ResolveAsync"/>.
+    /// </remarks>
+    private static string AuthorityKeyIdentifierText(X509Certificate2 leaf)
+    {
+        try
+        {
+            return leaf.Extensions.OfType<X509AuthorityKeyIdentifierExtension>().FirstOrDefault()?.KeyIdentifier is { } key
+                ? Convert.ToHexString(key.Span)
+                : "none";
+        }
+        catch (CryptographicException)
+        {
+            return "not decodable";
+        }
     }
 
     /// <summary>

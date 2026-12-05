@@ -378,6 +378,33 @@ public sealed class X5cAnchoringTests : IDisposable
         Assert.False(nowStatus.Trusted);
     }
 
+    // A presented leaf whose Authority Key Identifier does not decode gives a verdict, never an exception. The platform
+    // decodes the extension only when a refusal's explanation reads it, and threw there before. Issued by a CA this
+    // resolver does not hold, the chain is refused and the explanation says the identifier does not decode. Issued
+    // by the anchor itself, whether the chain builds is the platform's to decide (it does not on Linux), so only the
+    // absence of an exception is asserted.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task X5c_LeafWithAMalformedAuthorityKeyIdentifier_GivesAVerdict_NotAnException(bool issuedByTheAnchor)
+    {
+        using var caKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var leafKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var ca = SelfSigned("CN=Some CA", caKey, isCa: true);
+        var request = RequestFor("CN=Leaf With A Malformed AKI", leafKey);
+        request.CertificateExtensions.Add(new X509Extension("2.5.29.35", [0x05, 0x00], false)); // a DER NULL
+        using var leaf = request.Create(ca, DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow.AddMonths(6), [1, 2, 3]);
+
+        var status = await new StaticTrustListResolver([Issuer], trustAnchors: [issuedByTheAnchor ? ca : _legitCert])
+            .ResolveAsync(Issuer, Chain(leaf, ca));
+
+        if (!issuedByTheAnchor)
+        {
+            Assert.False(status.Trusted);
+            Assert.Contains("authority key id: not decodable", status.Reason, StringComparison.Ordinal);
+        }
+    }
+
     [Fact]
     public async Task X5c_SelfSignedSpoof_WithSameName_IsRejected()
     {

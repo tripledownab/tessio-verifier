@@ -53,6 +53,10 @@ public static partial class Dcql
     /// contribute, carries an empty one, repeats an extension, or carries one of those it reads that does not
     /// decode.
     /// </exception>
+    /// <exception cref="CryptographicException">
+    /// A certificate's extensions cannot be listed at all, as for a disposed certificate: the platform's own exception,
+    /// because that is the caller's mistake rather than a certificate this method cannot name.
+    /// </exception>
     /// <exception cref="System.Text.Json.JsonException">The query is not JSON.</exception>
     public static string WithTrustedAuthorities(
         string dcqlQueryJson, IReadOnlyList<X509Certificate2> trustedIssuerCertificates)
@@ -71,7 +75,7 @@ public static partial class Dcql
         foreach (var certificate in trustedIssuerCertificates)
         {
             var keyIdentifier = KeyIdentifier(certificate) ?? throw new ArgumentException(
-                "A trusted issuer certificate is missing, repeats an extension, carries a BasicConstraints or key identifier that does not decode, or lacks the non-empty key identifier it would contribute: a Subject Key Identifier for a CA certificate, an Authority Key Identifier for any other.",
+                "A trusted issuer certificate is missing, repeats an extension, carries a BasicConstraints or the key identifier its role contributes that does not decode, or lacks the non-empty key identifier it would contribute: a Subject Key Identifier for a CA certificate, an Authority Key Identifier for any other.",
                 nameof(trustedIssuerCertificates));
 
             // Two certificates with one key identifier name one authority, so it is listed once.
@@ -124,14 +128,21 @@ public static partial class Dcql
     /// <para>
     /// Malformed includes an extension whose value does not decode. The platform decodes one when its value is
     /// read and throws <see cref="CryptographicException"/> there, which would otherwise escape the
-    /// <see cref="ArgumentException"/> the public method documents.
+    /// <see cref="ArgumentException"/> the public method documents. Only those reads are caught: the extensions are
+    /// listed before, so a disposed certificate, the caller's mistake, surfaces as the platform reports it.
     /// </para>
     /// </remarks>
     private static string? KeyIdentifier(X509Certificate2? certificate)
     {
+        if (certificate is null)
+        {
+            return null;
+        }
+
+        var extensions = certificate.Extensions.Cast<X509Extension>().ToArray();
         try
         {
-            return KeyIdentifierOrThrow(certificate);
+            return KeyIdentifierOf(extensions);
         }
         catch (CryptographicException)
         {
@@ -139,16 +150,11 @@ public static partial class Dcql
         }
     }
 
-    private static string? KeyIdentifierOrThrow(X509Certificate2? certificate)
+    private static string? KeyIdentifierOf(X509Extension[] extensions)
     {
-        if (certificate is null)
-        {
-            return null;
-        }
-
-        var basicConstraints = certificate.Extensions.OfType<X509BasicConstraintsExtension>().ToArray();
-        var subjectKeyIdentifiers = certificate.Extensions.OfType<X509SubjectKeyIdentifierExtension>().ToArray();
-        var authorityKeyIdentifiers = certificate.Extensions.OfType<X509AuthorityKeyIdentifierExtension>().ToArray();
+        var basicConstraints = extensions.OfType<X509BasicConstraintsExtension>().ToArray();
+        var subjectKeyIdentifiers = extensions.OfType<X509SubjectKeyIdentifierExtension>().ToArray();
+        var authorityKeyIdentifiers = extensions.OfType<X509AuthorityKeyIdentifierExtension>().ToArray();
 
         // RFC 5280 section 4.2: "A certificate MUST NOT include more than one instance of a particular
         // extension", and which instance a wallet would read is anyone's guess.
