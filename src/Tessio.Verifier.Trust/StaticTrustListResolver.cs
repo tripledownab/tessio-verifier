@@ -353,6 +353,21 @@ public sealed class StaticTrustListResolver : ITrustListResolver
                         + "certificate that is not in it. Trust anchor attribution cannot be relied on in "
                         + "this process.");
 
+                // EVERY EXTENSION BELOW THE ANCHOR THAT MUST BE PROCESSED MUST BE ONE WE CAN PROCESS: each critical
+                // one, and the policy extensions whether critical or not. The platform does not check this for all
+                // of them (CriticalExtensions says which). The anchor itself is left out:
+                // RFC 5280 section 6.1.1 takes the trust anchor as an input to path validation, not as a
+                // certificate in the path, and the operator chose it. Before revocation, so a chain refused here
+                // fetches nothing.
+                var unprocessable = chain.ChainElements
+                    .Take(chain.ChainElements.Count - 1)
+                    .Select(element => CriticalExtensions.Unprocessable(element.Certificate))
+                    .FirstOrDefault(reason => reason is not null);
+                if (unprocessable is not null)
+                {
+                    return (false, unprocessable, MatchedAnchor.From(configured), null);
+                }
+
                 var (refused, outcome) = _crls is null
                     ? (null, null)
                     : await RevocationRefusalAsync(_crls, chain, configured, ct).ConfigureAwait(false);
