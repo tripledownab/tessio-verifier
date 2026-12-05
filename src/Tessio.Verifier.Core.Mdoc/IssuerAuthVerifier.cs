@@ -41,6 +41,16 @@ internal static class IssuerAuthVerifier
     // COSE algorithm identifier of SHA-256, the "COSE Algorithms" registry's Value for it.
     private const int Sha256 = -16;
 
+    /// <summary>The refusal of a Document Signer whose key usage does not allow it to sign an MSO.</summary>
+    /// <remarks>
+    /// SPEC: ISO/IEC 18013-5 Annex B.1.4, the document signer certificate profile, sets digitalSignature to 1 and
+    /// nonRepudiation to 0. Read in the second edition's working draft of 2025-09-14; the published edition was not
+    /// read. This check is deliberately more lenient and also accepts nonRepudiation alone, because a signer trusted
+    /// for age verification asserts only that bit (<see cref="KeyPurpose"/>). Extended key usage is not checked either.
+    /// </remarks>
+    internal static string? DocumentSignerRefusal(X509Certificate2 certificate) =>
+        KeyPurpose.SignatureRefusal(certificate, "Document Signer certificate");
+
     /// <param name="issuerAuth">The issuerAuth COSE_Sign1.</param>
     /// <param name="x5u">Fetches an x5u's certificate; null when x5u resolution is off (MdocVerifierOptions.ResolveX5u).</param>
     /// <param name="ct">Cancellation.</param>
@@ -90,6 +100,11 @@ internal static class IssuerAuthVerifier
             {
                 throw new MdocProcessingException(
                     MdocErrorCodes.IssuerKeyUnresolvable, "The Document Signer certificate does not match issuerAuth's x5t thumbprint.");
+            }
+
+            if (DocumentSignerRefusal(dsCertificate) is { } refusal)
+            {
+                throw new MdocProcessingException(MdocErrorCodes.IssuerKeyUnresolvable, refusal);
             }
 
             // A structurally valid certificate can still carry key bits the platform crypto layer

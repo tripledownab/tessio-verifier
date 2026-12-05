@@ -74,10 +74,10 @@ public sealed partial class MdocVerifier
                 "The verification context carries no SessionTranscript; a zero knowledge proof cannot be verified without the transcript of the Digital Credentials API request.");
         }
 
-        if (IssuerOfChain(document.MsoX5Chain) is not { } signer)
+        if (IssuerOfChain(document.MsoX5Chain, out var purposeRefusal) is not { } signer)
         {
-            return Failure(MdocErrorCodes.IssuerKeyUnresolvable,
-                "The presentation's msoX5chain does not start with a certificate holding a P-256 public key.");
+            return Failure(MdocErrorCodes.IssuerKeyUnresolvable, purposeRefusal
+                ?? "The presentation's msoX5chain does not start with a certificate holding a P-256 public key.");
         }
 
         var (trust, trustFailure) = await TrustSeam.ResolveAsync(
@@ -124,12 +124,23 @@ public sealed partial class MdocVerifier
 
     private sealed record Signer(string Subject, byte[] X, byte[] Y);
 
-    /// <summary>The document signer's subject and P-256 key, or null when the leaf is not such a certificate.</summary>
-    private static Signer? IssuerOfChain(ReadOnlyMemory<byte>[] chain)
+    /// <summary>
+    /// The document signer's subject and P-256 key. Null when the leaf is not such a certificate. Null as well when
+    /// its key usage does not let it sign an MSO, which <paramref name="purposeRefusal"/> then says.
+    /// </summary>
+    private static Signer? IssuerOfChain(ReadOnlyMemory<byte>[] chain, out string? purposeRefusal)
     {
+        purposeRefusal = null;
         try
         {
             using var leaf = DerCertificate.Load(chain[0].ToArray());
+            // The proof stands in for the MSO's signature, so the key must be one that may sign it.
+            if (IssuerAuthVerifier.DocumentSignerRefusal(leaf) is { } refusal)
+            {
+                purposeRefusal = refusal;
+                return null;
+            }
+
             using var key = leaf.GetECDsaPublicKey();
             if (key is null)
             {

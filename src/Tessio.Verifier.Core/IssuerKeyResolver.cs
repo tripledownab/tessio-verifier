@@ -394,6 +394,12 @@ internal sealed class IssuerKeyResolver
         // iss is the Issuer only when a subjectAltName names it, and is otherwise reported separately.
         var issuer = iss is not null && CertificateNamesIssuer(leaf, iss) ? iss : leaf.Subject;
 
+        // For an issuer's certificate and a status list signer's alike.
+        if (KeyPurpose.SignatureRefusal(leaf, "signing certificate") is { } refusal)
+        {
+            throw new SdJwtProcessingException(ErrorCodes.IssuerKeyUnresolvable, refusal);
+        }
+
         // Extract the typed public key: X509SecurityKey does not support ECDSA certificates in
         // Microsoft.IdentityModel's crypto providers, and ES256 is the norm for EUDI issuers.
         // A structurally valid certificate can still carry key bits the platform crypto layer

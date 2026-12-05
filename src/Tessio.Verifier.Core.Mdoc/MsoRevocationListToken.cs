@@ -134,6 +134,11 @@ internal sealed record MsoRevocationListToken(
     private static void VerifySignature(CoseSign1Message message, ReadOnlyMemory<byte> leafDer, string curve)
     {
         using var leaf = DerCertificate.Load(leafDer.ToArray());
+        if (KeyPurpose.SignatureRefusal(leaf, "MSO revocation list's signing certificate") is { } refusal)
+        {
+            throw new InvalidListException(refusal);
+        }
+
         using var key = leaf.GetECDsaPublicKey()
             ?? throw new InvalidListException("The MSO revocation list's signing certificate carries no EC key.");
         // A key on an explicit, unnamed curve has no OID at all, and is not on the named curve either.

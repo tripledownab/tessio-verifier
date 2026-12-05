@@ -28,7 +28,8 @@ namespace Tessio.Verifier.Trust;
 /// THE PURPOSE A CERTIFICATE IS RELIED ON FOR IS THE CALLER'S. Key usage and extended key usage are decoded and
 /// accepted, but no purpose is checked against them here, beyond what the platform checks of a CA: the resolver
 /// does not know what the certificate is being relied on for. Refusing them instead would refuse real chains,
-/// ISO/IEC 18013-5 document signers among them, which carry both critical.
+/// ISO/IEC 18013-5 document signers among them, which carry both critical. The verifiers check a signing
+/// certificate's key usage themselves (<see cref="KeyPurpose"/>).
 /// </para>
 /// <para>
 /// NO POLICY PROCESSING (RFC 5280 section 6.1) IS DONE, SO THE EXTENSIONS THAT NEED IT ARE REFUSED, CRITICAL OR
