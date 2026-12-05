@@ -505,6 +505,26 @@ var clock = TimeProvider.System;   // or a fixed one, when replaying something f
 new StaticTrustListResolver(issuers, trustAnchors: [rootCertificate], clock: clock);
 ```
 
+**A chain with an extension that cannot be processed is refused** (RFC 5280 section 4.2), whichever
+certificate below the anchor carries it. The resolver accepts a critical extension only where something
+in the path acts on what it says: basic constraints, subject alternative names, name constraints,
+certificate policies with CPS or user notice qualifiers, a CRL distribution point the revocation check
+reads to an http or https URL it would fetch, and OCSP no check. Without a `CertificateRevocationPolicy`
+a distribution point is accepted on that same reading but nothing fetches its CRL, as with any
+certificate. It also accepts key usage and extended key
+usage, which document signers carry critical, but checks no purpose against them beyond what the
+platform checks of a CA: what you rely on a certificate for is yours to check. Every other critical
+extension is refused. Policy constraints, policy mappings and inhibit anyPolicy are refused even when not
+critical, because they need policy processing, which the resolver does not do, and RFC 5280 requires a
+recognised extension to be processed either way. The resolver reads structure strictly and encoding
+leniently, so a CA's untidy but readable encoding is not refused. The platform alone is not enough: its
+chain building on Linux accepts the policy extensions without reading them, and an empty list where one
+entry is required. Where the resolver refuses, the reason names the certificate and the extension. Some
+critical extensions, such as authority information access, the platform refuses first, and then the
+reason is the platform's chain status. The anchor is not judged this way: RFC 5280 section 6.1.1 takes it
+as an input to path validation, and you chose it. A pinned certificate builds no chain and is not judged
+this way either.
+
 **Certificate revocation is not checked unless you pass a `CertificateRevocationPolicy`.** With one,
 every certificate in a chain that anchored is checked against the CRL its CRL Distribution Point names.
 The anchor itself is not checked, since nothing above it can revoke it. A certificate a CRL lists as

@@ -19,38 +19,52 @@ internal static class CrlScope
             return ([], false);
         }
 
-        var urls = new List<Uri>();
         try
         {
-            var outer = new AsnReader(extension.RawData, AsnEncodingRules.DER);
-            var points = outer.ReadSequence();
-            outer.ThrowIfNotEmpty();
-            while (points.HasData)
-            {
-                var point = points.ReadSequence();
-                if (!point.HasData || point.PeekTag().TagValue != 0)
-                {
-                    continue;
-                }
-
-                var names = CrlDocument.ReadDistributionPointName(point);
-                if (point.HasData || names is null)
-                {
-                    continue;
-                }
-
-                urls.AddRange(names
-                    .Select(n => Uri.TryCreate(n, UriKind.Absolute, out var uri) ? uri : null)
-                    .OfType<Uri>()
-                    .Where(u => u.Scheme == Uri.UriSchemeHttp || u.Scheme == Uri.UriSchemeHttps));
-            }
+            return (Points(extension.RawData).OfType<List<Uri>>().SelectMany(urls => urls).ToList(), true);
         }
         catch (AsnContentException)
         {
             return ([], true);
         }
+    }
 
-        return (urls, true);
+    /// <summary>
+    /// Each distribution point in a CRL Distribution Points value, in order: the http and https URLs it is
+    /// followed at, or null for a point that is not followed at all. The one reading of the extension, which
+    /// <see cref="CriticalExtensions"/> also relies on, so what it accepts is exactly what is followed here.
+    /// </summary>
+    /// <exception cref="AsnContentException">The value does not decode.</exception>
+    internal static List<List<Uri>?> Points(byte[] value)
+    {
+        var found = new List<List<Uri>?>();
+        var outer = new AsnReader(value, AsnEncodingRules.DER);
+        var points = outer.ReadSequence();
+        outer.ThrowIfNotEmpty();
+        while (points.HasData)
+        {
+            var point = points.ReadSequence();
+            if (!point.HasData || point.PeekTag().TagValue != 0)
+            {
+                found.Add(null);
+                continue;
+            }
+
+            var names = CrlDocument.ReadDistributionPointName(point);
+            if (point.HasData || names is null)
+            {
+                found.Add(null);
+                continue;
+            }
+
+            found.Add(names
+                .Select(n => Uri.TryCreate(n, UriKind.Absolute, out var uri) ? uri : null)
+                .OfType<Uri>()
+                .Where(u => u.Scheme == Uri.UriSchemeHttp || u.Scheme == Uri.UriSchemeHttps)
+                .ToList());
+        }
+
+        return found;
     }
 
     // SPEC: RFC 5280 section 6.3.3. A CRL whose issuing distribution point names another distribution
