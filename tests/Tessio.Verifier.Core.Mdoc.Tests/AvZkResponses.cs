@@ -63,7 +63,21 @@ internal static class AvZkResponses
         if (shape.Chain is { } chain)
         {
             writer.WriteTextString("msoX5chain");
-            writer.WriteByteString(chain);
+            if (shape.ChainBehind.Length == 0)
+            {
+                writer.WriteByteString(chain);
+            }
+            else
+            {
+                writer.WriteStartArray(1 + shape.ChainBehind.Length);
+                writer.WriteByteString(chain);
+                foreach (var entry in shape.ChainBehind)
+                {
+                    writer.WriteByteString(entry);
+                }
+
+                writer.WriteEndArray();
+            }
         }
 
         writer.WriteEndMap();
@@ -107,6 +121,9 @@ internal sealed record AvZkShape
 
     /// <summary>The msoX5chain; null leaves the member out.</summary>
     public byte[]? Chain { get; init; } = AvZkVectors.DocumentSignerCertificate;
+
+    /// <summary>Entries after <see cref="Chain"/>; any at all write the msoX5chain as an array.</summary>
+    public byte[][] ChainBehind { get; init; } = [];
 
     /// <summary>Writes each disclosed item's value; true when null.</summary>
     public Action<CborWriter>? Value { get; init; }
