@@ -229,6 +229,19 @@ public sealed class DcqlTrustedAuthoritiesTests
             () => Dcql.WithTrustedAuthorities(Dcql.SdJwtVc("urn:eudi:pid:1", "age_over_18"), [malformed])).ParamName);
     }
 
+    // A disposed certificate is the caller's mistake, not a certificate the method cannot name, so it surfaces as the
+    // platform reports it rather than as the ArgumentException a malformed one gets.
+    [Fact]
+    public void A_disposed_certificate_surfaces_as_the_platform_reports_it()
+    {
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var disposed = CertificateAuthority(key);
+        disposed.Dispose();
+
+        Assert.ThrowsAny<CryptographicException>(
+            () => Dcql.WithTrustedAuthorities(Dcql.SdJwtVc("urn:eudi:pid:1", "age_over_18"), [disposed]));
+    }
+
     private static X509Certificate2 CertificateAuthority(ECDsa key, byte[]? subjectKeyIdentifier = null)
     {
         var request = new CertificateRequest("CN=Test IACA", key, HashAlgorithmName.SHA256);

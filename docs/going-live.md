@@ -297,7 +297,7 @@ OpenID4VP 1.0 §6.1.1.1 has the wallet match each value against the Authority Ke
 - **A CA certificate**, such as an IACA, contributes its Subject Key Identifier. RFC 5280 §4.2.1.2 makes that, in conforming CA certificates, the Authority Key Identifier of everything the CA issues. CA status is read from BasicConstraints, which §4.2.1.9 requires in every CA certificate.
 - **Any other certificate**, such as a Document Signer a list names directly, contributes its own Authority Key Identifier.
 
-HAIP 1.0 §5 says this query "MUST be supported". A certificate is refused when it lacks the identifier its role contributes, carries an empty one, or repeats an extension. A query whose credentials already name trusted authorities is refused too, because adding to an entry would widen it.
+HAIP 1.0 §5 says this query "MUST be supported". A certificate is refused when it lacks the identifier its role contributes, carries an empty one, repeats an extension, or carries a BasicConstraints, or the identifier its role contributes, that does not decode. A query whose credentials already name trusted authorities is refused too, because adding to an entry would widen it.
 
 What to pass, because a wrong set makes the wallet offer nothing:
 - **The certificates your trust list names**, whether CA or signing certificates. Lists name both: an IACA for one issuer, a Document Signer for another.
