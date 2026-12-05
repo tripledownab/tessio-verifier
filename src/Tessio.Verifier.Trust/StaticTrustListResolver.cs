@@ -208,7 +208,30 @@ public sealed class StaticTrustListResolver : ITrustListResolver
                 null);
         }
 
-        var (anchored, because, anchor, revocation) = await ChainAnchorsOnConfiguredRootAsync(x5c, ct).ConfigureAwait(false);
+        // A PRESENTED CERTIFICATE THAT DOES NOT LOAD IS REFUSED, NOT THROWN. The bytes are the presenter's, so a
+        // malformed one is an answer about the chain. It gets its own sentence naming its position, not "does
+        // not anchor". Nothing was judged. A pinned leaf in front of it may well have matched.
+        //
+        // The position comes first and the issuer last. A reason is cut to one bounded line. The issuer can be
+        // a presenter-chosen subject long enough to push anything after it out of the reason.
+        var certificates = new List<X509Certificate2>(x5c.Length);
+        for (var position = 0; position < x5c.Length; position++)
+        {
+            try
+            {
+                certificates.Add(DerCertificate.Load(x5c[position].ToArray()));
+            }
+            catch (CryptographicException e)
+            {
+                certificates.ForEach(certificate => certificate.Dispose());
+                return NotTrusted(
+                    $"The presented certificate at position {position} cannot be read ({e.Message}), so the "
+                    + $"chain presented by '{issuer}' was not judged.",
+                    null);
+            }
+        }
+
+        var (anchored, because, anchor, revocation) = await ChainAnchorsOnConfiguredRootAsync(certificates, ct).ConfigureAwait(false);
         if (anchored)
         {
             return Trusted(anchor) with { CertificateRevocation = revocation };
@@ -266,12 +289,12 @@ public sealed class StaticTrustListResolver : ITrustListResolver
     /// Whether the chain anchors, and when it does not, what the platform said. "Does not anchor" on
     /// its own sends the reader hunting for a wrong certificate when the real cause is often a
     /// validity window, a missing basic-constraints flag or an unsupported critical extension. With them, what the
-    /// chain's CRLs said, null where none were checked.
+    /// chain's CRLs said, null where none were checked. Disposes <paramref name="certificates"/>, which the
+    /// caller hands over loaded and does not touch again.
     /// </summary>
     private async Task<(bool Anchored, string? Because, MatchedAnchor? Anchor, string? Revocation)> ChainAnchorsOnConfiguredRootAsync(
-        ReadOnlyMemory<byte>[] x5c, CancellationToken ct)
+        List<X509Certificate2> certificates, CancellationToken ct)
     {
-        var certificates = x5c.Select(der => DerCertificate.Load(der.ToArray())).ToList();
         try
         {
             var leaf = certificates[0];

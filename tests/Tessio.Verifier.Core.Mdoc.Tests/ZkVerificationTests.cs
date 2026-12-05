@@ -180,6 +180,22 @@ public sealed class ZkVerificationTests : IDisposable
         Assert.Empty(zk.Requests);
     }
 
+    // The zero knowledge path reads only the document signer itself, so a certificate behind it reaches the trust list,
+    // which refuses one it cannot read as untrusted and says where it sits. That happens before the proof, never as an
+    // exception.
+    [Fact]
+    public async Task A_certificate_behind_the_document_signer_that_cannot_be_read_is_refused_before_the_proof()
+    {
+        var zk = new StandInProofVerifier();
+
+        var result = await Verify(AvZkResponses.Build(new AvZkShape { ChainBehind = [[0x30, 0x03, 0x02, 0x01, 0x00]] }), zk);
+
+        var error = Assert.Single(result.Errors);
+        Assert.Equal(MdocErrorCodes.IssuerUntrusted, error.Code);
+        Assert.Contains("The presented certificate at position 1 cannot be read", error.Message, StringComparison.Ordinal);
+        Assert.Empty(zk.Requests);
+    }
+
     [Fact]
     public async Task Only_a_proof_that_verified_names_the_document_signer_as_what_signed()
     {

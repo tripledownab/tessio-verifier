@@ -487,6 +487,12 @@ rejected, and the reason names its window. An anchored chain is judged the same 
 builder. Expiry is what bounds how long a key stays trusted once nobody is looking after it, and a
 pinned leaf is no exception to that.
 
+**A certificate that cannot be read gets a verdict, not an exception.** The presented chain is the
+presenter's to choose. So when an entry is not exactly one DER certificate, `ResolveAsync` returns not
+trusted with a reason that names the entry's position. Nothing else in the chain is judged. A leaf
+whose Authority Key Identifier does not decode gets a verdict as well. A chain whose certificates all
+read is judged as before.
+
 Pass `clock:` when you verify at a chosen instant rather than at now, such as re-checking a stored
 presentation or running a published conformance vector whose certificates have since expired. It
 governs **both** paths, the pinned leaf and the chain build, so the answer cannot depend on which of

@@ -112,7 +112,8 @@ public sealed class X5cAnchoringTests : IDisposable
     /// <summary>
     /// The chain is "DER-encoded, leaf first" (ITrustListResolver), so an entry that is anything else is not
     /// read as one. A bundle around the pinned leaf is the case that matters: a laxer loader takes the leaf
-    /// out of it and trusts the bundle.
+    /// out of it and trusts the bundle. It is refused as a certificate that cannot be read, not trusted as
+    /// the leaf inside it.
     /// </summary>
     [Theory]
     [InlineData(X509ContentType.Pkcs12)]
@@ -122,8 +123,10 @@ public sealed class X5cAnchoringTests : IDisposable
         var resolver = new StaticTrustListResolver([Issuer], trustAnchors: [_legitCert]);
         var bundle = new X509Certificate2Collection(_legitCert).Export(type)!;
 
-        await Assert.ThrowsAsync<CryptographicException>(
-            () => resolver.ResolveAsync(Issuer, [new ReadOnlyMemory<byte>(bundle)]));
+        var status = await resolver.ResolveAsync(Issuer, [new ReadOnlyMemory<byte>(bundle)]);
+
+        Assert.False(status.Trusted);
+        Assert.Contains("The presented certificate at position 0 cannot be read", status.Reason, StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -403,6 +406,48 @@ public sealed class X5cAnchoringTests : IDisposable
             Assert.False(status.Trusted);
             Assert.Contains("authority key id: not decodable", status.Reason, StringComparison.Ordinal);
         }
+    }
+
+    // A presented certificate that does not load gives a verdict naming its position, never an exception: the bytes are
+    // the presenter's. The bad one sits first or behind a good leaf. It is empty, not a certificate or a good
+    // certificate with a byte after it, which is not exactly one certificate. Behind a pinned leaf it is still refused,
+    // because every certificate is loaded before anything is judged.
+    [Theory]
+    [InlineData(0, "empty")]
+    [InlineData(0, "not a certificate")]
+    [InlineData(1, "not a certificate")]
+    [InlineData(1, "a byte after a certificate")]
+    public async Task X5c_ACertificateThatDoesNotLoad_GivesAVerdictNamingItsPosition_NotAnException(int position, string kind)
+    {
+        byte[] bad = kind switch
+        {
+            "empty" => [],
+            "not a certificate" => [0x30, 0x03, 0x02, 0x01, 0x00], // a DER SEQUENCE holding one INTEGER
+            "a byte after a certificate" => [.. _legitCert.RawData, 0x00],
+            _ => throw new ArgumentOutOfRangeException(nameof(kind)),
+        };
+        ReadOnlyMemory<byte>[] chain = position == 0 ? [bad, _legitCert.RawData] : [_legitCert.RawData, bad];
+
+        var status = await new StaticTrustListResolver([Issuer], trustAnchors: [_legitCert]).ResolveAsync(Issuer, chain);
+
+        Assert.False(status.Trusted);
+        Assert.Contains($"The presented certificate at position {position} cannot be read", status.Reason, StringComparison.Ordinal);
+        // Nothing was judged, so nothing is said about anchoring: in front of position 1 sits the pinned leaf itself.
+        Assert.DoesNotContain("anchor", status.Reason, StringComparison.Ordinal);
+    }
+
+    // The position survives an issuer name longer than a reason may be. A reason is cut to one bounded line. The issuer
+    // can be a presenter-chosen subject, so the position is said before it.
+    [Fact]
+    public async Task X5c_ACertificateThatDoesNotLoad_IsNamed_EvenAfterAnIssuerLongerThanAReason()
+    {
+        var issuer = "https://" + new string('a', 2000) + ".example";
+
+        var status = await new StaticTrustListResolver([issuer], trustAnchors: [_legitCert])
+            .ResolveAsync(issuer, [new byte[] { 0x30, 0x03, 0x02, 0x01, 0x00 }]);
+
+        Assert.False(status.Trusted);
+        Assert.StartsWith("The presented certificate at position 0 cannot be read", status.Reason, StringComparison.Ordinal);
     }
 
     [Fact]
