@@ -15,7 +15,7 @@ namespace Tessio.Verifier.Core.Mdoc.Tests;
 /// zkSystemId, docType, timestamp, disclosure, msoX5chain and session transcript. The proof bytes are a
 /// placeholder, because the stand in decides the proof's verdict.
 /// </remarks>
-public sealed class ZkVerificationTests : IDisposable
+public sealed partial class ZkVerificationTests : IDisposable
 {
     private static readonly DateTimeOffset Now = DateTimeOffset.Parse(AvZkVectors.Timestamp, System.Globalization.CultureInfo.InvariantCulture);
 

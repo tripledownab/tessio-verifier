@@ -25,7 +25,8 @@ internal sealed class MdocTestBuilder : IDisposable
     /// The IACA's name. Two builders trusted side by side get distinct names, so nothing about which issuer a
     /// chain reaches depends on how a platform breaks a tie between same-named ones.
     /// </param>
-    public MdocTestBuilder(string iacaSubject = "CN=Test IACA Root")
+    /// <param name="dsExtensions">Extensions the Document Signer carries besides its authority key identifier.</param>
+    public MdocTestBuilder(string iacaSubject = "CN=Test IACA Root", IEnumerable<X509Extension>? dsExtensions = null)
     {
         _iacaKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         _ownsIaca = true;
@@ -33,7 +34,7 @@ internal sealed class MdocTestBuilder : IDisposable
         iacaReq.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
         iacaReq.CertificateExtensions.Add(new X509SubjectKeyIdentifierExtension(iacaReq.PublicKey, false));
         IacaCertificate = iacaReq.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow.AddYears(5));
-        DsCertificate = IssueDocumentSigner();
+        DsCertificate = IssueDocumentSigner(dsExtensions ?? []);
     }
 
     /// <summary>
@@ -44,15 +45,20 @@ internal sealed class MdocTestBuilder : IDisposable
     {
         _iacaKey = issuerKey;
         IacaCertificate = issuer;
-        DsCertificate = IssueDocumentSigner();
+        DsCertificate = IssueDocumentSigner([]);
     }
 
-    private X509Certificate2 IssueDocumentSigner()
+    private X509Certificate2 IssueDocumentSigner(IEnumerable<X509Extension> extensions)
     {
         var dsReq = new CertificateRequest("CN=Test Document Signer", _dsKey, HashAlgorithmName.SHA256);
         if (IacaCertificate.Extensions.OfType<X509SubjectKeyIdentifierExtension>().Any())
         {
             dsReq.CertificateExtensions.Add(X509AuthorityKeyIdentifierExtension.CreateFromCertificate(IacaCertificate, true, false));
+        }
+
+        foreach (var extension in extensions)
+        {
+            dsReq.CertificateExtensions.Add(extension);
         }
 
         // By key rather than by certificate, so an issuer handed in without its private key attached works too.

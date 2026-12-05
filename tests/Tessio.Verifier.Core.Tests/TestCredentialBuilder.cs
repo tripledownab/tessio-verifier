@@ -110,9 +110,16 @@ internal sealed class TestCredentialBuilder : IDisposable
     /// asserts a name the platform's DNS enumeration cannot see, which is a different case from
     /// asserting none, and only the URI fallback can answer it.
     /// </param>
-    public X509Certificate2 UseCertificate(string? sanDnsName = null, bool withSan = true, string? sanUri = null)
+    /// <param name="keyUsage">A key usage extension for the leaf; null for none.</param>
+    public X509Certificate2 UseCertificate(
+        string? sanDnsName = null, bool withSan = true, string? sanUri = null, X509KeyUsageExtension? keyUsage = null)
     {
         var request = new CertificateRequest("CN=Test Issuer", _issuerEcdsa, HashAlgorithmName.SHA256);
+        if (keyUsage is not null)
+        {
+            request.CertificateExtensions.Add(keyUsage);
+        }
+
         if (withSan)
         {
             var san = new SubjectAlternativeNameBuilder();

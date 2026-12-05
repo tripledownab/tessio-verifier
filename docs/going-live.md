@@ -513,7 +513,20 @@ reads to an http or https URL it would fetch, and OCSP no check. Without a `Cert
 a distribution point is accepted on that same reading but nothing fetches its CRL, as with any
 certificate. It also accepts key usage and extended key
 usage, which document signers carry critical, but checks no purpose against them beyond what the
-platform checks of a CA: what you rely on a certificate for is yours to check. Every other critical
+platform checks of a CA: the resolver does not know what a certificate is relied on for. The verifiers
+do. They check the signing certificate's key usage. A Document Signer or an SD-JWT VC issuer certificate
+whose key usage allows neither digitalSignature nor nonRepudiation fails with `issuer_key_unresolvable`,
+a Token Status List signer with `status_unresolvable` and an MSO revocation list signer with
+`status_invalid`. A certificate with no key usage is not restricted. Accepting nonRepudiation alone is
+more lenient than the ISO/IEC 18013-5 document signer profile, which asks for digitalSignature, because a
+signer on the EU age verification acceptance list asserts only nonRepudiation. **Extended key usage is not
+checked on any signer, which departs from RFC 5280 section 4.2.1.12:** a certificate whose only listed
+purpose is TLS or code signing is accepted as a signer. Signers trusted for age verification carry such
+purposes instead of the ISO/IEC 18013-5 document signer's, so the check would refuse genuine credentials.
+Your `ITrustListResolver` receives a credential signer's chain only once its key usage has passed. It
+can refuse on extended key usage there if your trust source needs it. The key usage check
+comes before your resolver is asked, so a signer you do not trust and whose key usage forbids signing
+fails with the key usage code above, not with `issuer_untrusted`. Every other critical
 extension is refused. Policy constraints, policy mappings and inhibit anyPolicy are refused even when not
 critical, because they need policy processing, which the resolver does not do, and RFC 5280 requires a
 recognised extension to be processed either way. The resolver reads structure strictly and encoding
