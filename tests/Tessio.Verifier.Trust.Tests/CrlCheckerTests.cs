@@ -200,6 +200,47 @@ public sealed class CrlCheckerTests : CrlTestBase
     }
 
     [Fact]
+    public async Task An_issuer_whose_key_usage_does_not_decode_gives_no_answer()
+    {
+        // An OCTET STRING where the key usage BIT STRING belongs. Issued through a generator, because the platform
+        // will not pair a key with a certificate whose extensions do not read.
+        var request = new CertificateRequest("CN=CRL Test CA", _caKey, HashAlgorithmName.SHA256);
+        request.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
+        request.CertificateExtensions.Add(new X509Extension("2.5.29.15", [0x04, 0x01, 0x06], critical: true));
+        using var ca = request.Create(
+            new X500DistinguishedName("CN=CRL Test CA"), X509SignatureGenerator.CreateForECDsa(_caKey),
+            DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddYears(1), RandomNumberGenerator.GetBytes(8));
+        using var subject = Subject(Cdp("ca.crl"), ca);
+        _server.Served["ca.crl"] = Crl(revoked: subject.SerialNumberBytes.ToArray());
+
+        var (answer, reason) = await new CrlChecker(Loopback, TimeSpan.FromSeconds(2), _clock).CheckAsync(subject, ca, default);
+
+        Assert.Equal(CrlAnswer.Unknown, answer);
+        Assert.Contains("not allowed to sign CRLs", reason, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task An_issuer_with_two_key_usages_must_allow_crl_signing_in_both(bool firstAllows, bool secondAllows)
+    {
+        // RFC 5280 section 4.2 forbids the second copy. The issuer can be the configured anchor, which no extension
+        // rule judges, so the CRL check reads every copy itself rather than the first one the platform parses.
+        var request = CaRequest("CN=CRL Test CA", crlSign: firstAllows);
+        request.CertificateExtensions.Add(RepeatedExtension.Placeheld(new X509KeyUsageExtension(
+            X509KeyUsageFlags.KeyCertSign | (secondAllows ? X509KeyUsageFlags.CrlSign : X509KeyUsageFlags.None), true)));
+        using var issued = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddYears(1));
+        using var ca = RepeatedExtension.Rename(issued, "2.5.29.15", _caKey);
+        using var subject = Subject(Cdp("ca.crl"), ca);
+        _server.Served["ca.crl"] = Crl(revoked: subject.SerialNumberBytes.ToArray());
+
+        var (answer, reason) = await new CrlChecker(Loopback, TimeSpan.FromSeconds(2), _clock).CheckAsync(subject, ca, default);
+
+        Assert.Equal(CrlAnswer.Unknown, answer);
+        Assert.Contains("not allowed to sign CRLs", reason, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_distribution_point_limited_by_reason_or_to_another_issuer_is_not_followed()
     {
         // RFC 5280 section 4.2.1.13: a reasons field or a cRLIssuer means the CRL behind it is partial or indirect.

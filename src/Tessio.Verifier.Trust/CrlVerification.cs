@@ -39,8 +39,9 @@ internal static class CrlVerification
             return "was issued by another name";
         }
 
-        if (issuer.Extensions.OfType<X509KeyUsageExtension>().FirstOrDefault() is { } usage
-            && !usage.KeyUsages.HasFlag(X509KeyUsageFlags.CrlSign))
+        // Every key usage copy, read from the DER (KeyPurpose). The issuer may be the configured anchor, which no
+        // extension check judges. A parsed view reads one copy and would leave a second one unread.
+        if (!KeyPurpose.AllowsCrlSigning(issuer))
         {
             return "was signed by a key not allowed to sign CRLs";
         }

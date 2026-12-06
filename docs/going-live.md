@@ -529,7 +529,9 @@ comes before your resolver is asked, so a signer you do not trust and whose key 
 fails with the key usage code above, not with `issuer_untrusted`. Every other critical
 extension is refused. Policy constraints, policy mappings and inhibit anyPolicy are refused even when not
 critical, because they need policy processing, which the resolver does not do, and RFC 5280 requires a
-recognised extension to be processed either way. The resolver reads structure strictly and encoding
+recognised extension to be processed either way. A certificate that carries any extension twice is
+refused too, critical or not: RFC 5280 section 4.2 forbids issuing one, and two copies have no single
+meaning. On Linux the platform's chain building already refuses such a certificate. The resolver reads structure strictly and encoding
 leniently, so a CA's untidy but readable encoding is not refused. The platform alone is not enough: its
 chain building on Linux accepts the policy extensions without reading them, and an empty list where one
 entry is required. Where the resolver refuses, the reason names the certificate and the extension. Some

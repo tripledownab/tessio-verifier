@@ -8,7 +8,8 @@ using System.Security.Cryptography.X509Certificates;
 namespace Tessio.Verifier.Trust;
 
 /// <summary>
-/// Whether a certificate's key may be relied on to verify a signature over data, read from its key usage.
+/// Whether a certificate's key may be relied on to verify a signature over data or over a CRL, read from its key usage.
+/// The one reader of key usage for those purposes, so every check reads it the same way.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -33,7 +34,9 @@ namespace Tessio.Verifier.Trust;
 /// READ BY OBJECT IDENTIFIER, FROM THE DER, NOT FROM THE PLATFORM'S PARSED VIEW, so the answer is the same on every
 /// operating system. BER encoding rules are accepted, as <see cref="CriticalExtensions"/> accepts them, so a key usage
 /// ending in zero bits is still read. A key usage that does not decode is refused whether or not it is critical:
-/// section 4.2 has a recognised extension processed. An undecodable one cannot be.
+/// section 4.2 has a recognised extension processed. An undecodable one cannot be. EVERY COPY IS READ: section 4.2
+/// forbids a certificate to carry two. Where one does anyway, each must allow the purpose. The platform's
+/// parsed view reads only the first.
 /// </para>
 /// </remarks>
 internal static class KeyPurpose
@@ -45,33 +48,46 @@ internal static class KeyPurpose
     // its first octet.
     private const byte SignatureBits = 0x80 | 0x40;
 
+    // cRLSign (bit 6), "for verifying signatures on certificate revocation lists", the second least significant bit
+    // of the first octet.
+    private const byte CrlSignBit = 0x02;
+
     /// <summary>
     /// Why <paramref name="certificate"/>'s key may not be relied on to verify a signature over data; null when it may.
     /// </summary>
     /// <param name="certificate">The certificate whose key verified the signature.</param>
     /// <param name="role">What the certificate is, for the refusal text, such as "Document Signer certificate".</param>
-    internal static string? SignatureRefusal(X509Certificate2 certificate, string role)
+    internal static string? SignatureRefusal(X509Certificate2 certificate, string role) =>
+        Allows(certificate, SignatureBits)
+            ? null
+            : $"The {role} '{certificate.Subject}' has a key usage that allows neither digitalSignature nor "
+                + "nonRepudiation, so its key may not be relied on for this signature.";
+
+    /// <summary>Whether <paramref name="certificate"/>'s key may be relied on to verify a CRL's signature.</summary>
+    internal static bool AllowsCrlSigning(X509Certificate2 certificate) => Allows(certificate, CrlSignBit);
+
+    // True unless some key usage copy sets none of the bits in mask or does not decode.
+    private static bool Allows(X509Certificate2 certificate, byte mask)
     {
         foreach (var extension in certificate.Extensions)
         {
-            if (string.Equals(extension.Oid?.Value, KeyUsageOid, StringComparison.Ordinal) && !AllowsSignature(extension))
+            if (string.Equals(extension.Oid?.Value, KeyUsageOid, StringComparison.Ordinal) && !Allows(extension, mask))
             {
-                return $"The {role} '{certificate.Subject}' has a key usage that allows neither digitalSignature nor "
-                    + "nonRepudiation, so its key may not be relied on for this signature.";
+                return false;
             }
         }
 
-        return null;
+        return true;
     }
 
-    private static bool AllowsSignature(X509Extension extension)
+    private static bool Allows(X509Extension extension, byte mask)
     {
         try
         {
             var reader = new AsnReader(extension.RawData, AsnEncodingRules.BER);
             var bits = reader.ReadBitString(out _);
             reader.ThrowIfNotEmpty();
-            return bits.Length > 0 && (bits[0] & SignatureBits) != 0;
+            return bits.Length > 0 && (bits[0] & mask) != 0;
         }
         catch (AsnContentException)
         {

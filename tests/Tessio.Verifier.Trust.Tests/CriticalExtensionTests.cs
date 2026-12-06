@@ -16,7 +16,7 @@ namespace Tessio.Verifier.Trust.Tests;
 /// encodings are the other half: a decoder stricter than the content needs would refuse real certificates, and
 /// only accepted cases show that it does not.
 /// </remarks>
-public sealed class CriticalExtensionTests : IDisposable
+public sealed partial class CriticalExtensionTests : IDisposable
 {
     private const string Issuer = "https://issuer.example";
     // The three reasons the rule gives, {0} being the extension's object identifier.
