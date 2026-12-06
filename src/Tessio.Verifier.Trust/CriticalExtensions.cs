@@ -49,9 +49,15 @@ namespace Tessio.Verifier.Trust;
 /// it is read the way the CRL checks read it, so nothing is accepted that they would not follow.
 /// </para>
 /// <para>
+/// A REPEATED EXTENSION IS REFUSED, CRITICAL OR NOT. Section 4.2: "A certificate MUST NOT include more than one
+/// instance of a particular extension." Two copies have no single meaning. Readers also disagree about which one
+/// counts: the platform's parsed view takes the first, a reader of every copy takes both.
+/// </para>
+/// <para>
 /// THE PLATFORM DOES NOT DO THIS ITSELF. On Linux, chain building accepts a critical certificate policies, policy
 /// mappings, policy constraints, inhibit anyPolicy or OCSP no check extension without reading it, and an empty
-/// SEQUENCE where the schema requires at least one element.
+/// SEQUENCE where the schema requires at least one element. The loader accepts a certificate with a repeated
+/// extension.
 /// </para>
 /// </remarks>
 internal static class CriticalExtensions
@@ -85,9 +91,15 @@ internal static class CriticalExtensions
     /// <summary>Why <paramref name="certificate"/> cannot be relied on for its extensions; null when it can.</summary>
     internal static string? Unprocessable(X509Certificate2 certificate)
     {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var extension in certificate.Extensions)
         {
             var oid = extension.Oid?.Value ?? "(no identifier)";
+            if (!seen.Add(oid))
+            {
+                return $"The certificate '{certificate.Subject}' carries extension {oid} more than once.";
+            }
+
             if (NeedPolicyProcessing.Contains(oid))
             {
                 return $"The certificate '{certificate.Subject}' has a policy extension {oid}, which needs policy "

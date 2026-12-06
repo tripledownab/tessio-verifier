@@ -198,16 +198,9 @@ internal sealed class CrlSource(HttpClient client, TimeSpan fetchTimeout, TimePr
             return (null, $"the document at {url} is not a CRL");
         }
 
-        string? refused;
-        try
-        {
-            refused = CrlVerification.Unverified(crl, issuer, clock.GetUtcNow());
-        }
-        catch (CryptographicException)
-        {
-            // The issuer's key usage does not read; the platform reads it lazily.
-            refused = "cannot be checked against its issuer's certificate";
-        }
+        // The issuer's key usage is read from the DER, so one that does not decode is a refusal here rather than an
+        // exception from the platform's lazy parse.
+        var refused = CrlVerification.Unverified(crl, issuer, clock.GetUtcNow());
 
         return refused is null ? (crl, string.Empty) : (null, $"the CRL at {url} {refused}");
     }
