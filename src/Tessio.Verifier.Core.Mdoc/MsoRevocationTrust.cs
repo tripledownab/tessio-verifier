@@ -97,18 +97,23 @@ internal static class MsoRevocationTrust
                 }
             }
 
+            Anchored anchored;
             if (reference.Certificate is { } certificate)
             {
                 using var named = DerCertificate.Load(certificate);
-                return ExtendsTo(chain, named, clock)
-                    ? (null, AnchoredOnNamed(token, chain[0], named))
-                    : (Error(ErrorCodes.StatusInvalid,
-                        "The MSO revocation list's chain does not anchor on the certificate its MSO reference names."), null);
+                anchored = ExtendsTo(chain, named, clock)
+                    ? new(null, AnchoredOnNamed(token, chain[0], named), named.RawData)
+                    : new(Error(ErrorCodes.StatusInvalid,
+                        "The MSO revocation list's chain does not anchor on the certificate its MSO reference names."), null, null);
+            }
+            else
+            {
+                credentialChain.AddRange(credential.DocumentSignerChain.Select(der => DerCertificate.Load(der.ToArray())));
+                anchored = await AnchorsOnDocumentSignerIssuerAsync(token, chain, credentialChain, credential.Trust, resolver, clock, ct)
+                    .ConfigureAwait(false);
             }
 
-            credentialChain.AddRange(credential.DocumentSignerChain.Select(der => DerCertificate.Load(der.ToArray())));
-            return await AnchorsOnDocumentSignerIssuerAsync(token, chain, credentialChain, credential.Trust, resolver, clock, ct)
-                .ConfigureAwait(false);
+            return Processable(anchored, chain);
         }
         catch (CryptographicException e)
         {
@@ -121,6 +126,43 @@ internal static class MsoRevocationTrust
                 certificate.Dispose();
             }
         }
+    }
+
+    /// <summary>
+    /// What a route decided: its refusal and the signer as judged, as <see cref="CheckAsync"/> returns them, and the
+    /// certificate the list was anchored on, null where the anchor lies beyond the list's own chain.
+    /// </summary>
+    private sealed record Anchored(VerificationError? Refusal, IssuerInfo? Signer, byte[]? Anchor);
+
+    /// <summary>
+    /// The route's verdict, refused when a certificate of the list's chain below its anchor carries an extension
+    /// this library cannot process.
+    /// </summary>
+    /// <remarks>
+    /// SPEC: RFC 5280 section 4.2, through the rule the trust resolver applies to every chain it builds
+    /// (<see cref="CriticalExtensions.UnprocessableBelow"/>). The routes judge the list's path by signatures and
+    /// anchors, and of its extensions only the signer's key usage is read elsewhere, while the platform checks only
+    /// some (CriticalExtensions says which).
+    /// Applied once, here, after whichever route anchored the list. The certificate that route anchored on is left
+    /// out: the one the reference names, or the one that signed the Document Signer, which EAA-6.2.10.1-06.1.1 and
+    /// -06.2.1 each call the trust anchor, and RFC 5280 section 6.1.1 takes a trust anchor as an input rather than
+    /// a certificate in the path. Where the seam placed that certificate under a root rather than as an anchor
+    /// itself, a resolver asked about it may still judge it; StaticTrustListResolver does, a resolver of the
+    /// integrator's own need not. A seam asked about the list's own chain may have judged it already; judging it
+    /// again costs nothing and does not depend on which resolver the integrator plugged in.
+    /// </remarks>
+    private static (VerificationError? Refusal, IssuerInfo? Signer) Processable(Anchored anchored, List<X509Certificate2> chain)
+    {
+        if (anchored.Refusal is not null)
+        {
+            return (anchored.Refusal, anchored.Signer);
+        }
+
+        var reason = CriticalExtensions.UnprocessableBelow(chain, anchored.Anchor);
+        return reason is null
+            ? (null, anchored.Signer)
+            : (Error(ErrorCodes.StatusInvalid, $"The MSO revocation list's chain cannot be relied on. {reason}"),
+                anchored.Signer is { } signer ? signer with { Trusted = false } : null);
     }
 
     /// <summary>
@@ -140,7 +182,7 @@ internal static class MsoRevocationTrust
             token.CertificateChain);
 
     // SPEC: EAA-6.2.10.1-06.2 and -06.2.1, as the remarks above set out.
-    private static async Task<(VerificationError? Refusal, IssuerInfo? Signer)> AnchorsOnDocumentSignerIssuerAsync(
+    private static async Task<Anchored> AnchorsOnDocumentSignerIssuerAsync(
         MsoRevocationListToken token, List<X509Certificate2> chain, List<X509Certificate2> credentialChain,
         IssuerTrustStatus documentSignerTrust, ITrustListResolver resolver, TimeProvider clock, CancellationToken ct)
     {
@@ -149,16 +191,16 @@ internal static class MsoRevocationTrust
         // Every route below is held to the anchor the seam placed the Document Signer on, so there must be one.
         if (documentSignerTrust.TrustAnchorThumbprint is not { } anchor)
         {
-            return (Error(ErrorCodes.StatusUnresolvable,
-                "The trust seam names no anchor for the Document Signer, so there is nothing to hold the MSO revocation list to."), null);
+            return new(Error(ErrorCodes.StatusUnresolvable,
+                "The trust seam names no anchor for the Document Signer, so there is nothing to hold the MSO revocation list to."), null, null);
         }
 
         // A seam that anchored the Document Signer on itself knows nothing above it, so it cannot place the list.
         // That is a limit of this deployment's trust configuration, not a fault in the list.
         if (string.Equals(anchor, Convert.ToHexString(SHA256.HashData(documentSigner.RawData)), StringComparison.OrdinalIgnoreCase))
         {
-            return (Error(ErrorCodes.StatusUnresolvable,
-                "The trust seam anchors the Document Signer itself, so it cannot vouch for the certificate that signed it, which the MSO revocation list must anchor on."), null);
+            return new(Error(ErrorCodes.StatusUnresolvable,
+                "The trust seam anchors the Document Signer itself, so it cannot vouch for the certificate that signed it, which the MSO revocation list must anchor on."), null, null);
         }
 
         // The certificate that signed the Document Signer, where the presentation carries it: as the top of the
@@ -180,14 +222,14 @@ internal static class MsoRevocationTrust
                 resolver, issuer.Subject, [issuer.RawData], anchor, asConfiguredAnchor, token, chain[0], ct).ConfigureAwait(false);
             if (refused is not null)
             {
-                return (refused, signer);
+                return new(refused, signer, null);
             }
 
             return ExtendsTo(chain, issuer, clock)
-                ? (null, signer)
-                : (Error(ErrorCodes.StatusInvalid,
+                ? new(null, signer, issuer.RawData)
+                : new(Error(ErrorCodes.StatusInvalid,
                     "The top of the MSO revocation list's chain was not signed by the certificate that signed the credential's Document Signer. "
-                    + NoAnchorCanFixThis), null);
+                    + NoAnchorCanFixThis), null, null);
         }
 
         // Neither carries it, so the seam must vouch for the list's own chain. Name AND key identifier, both required
@@ -195,13 +237,15 @@ internal static class MsoRevocationTrust
         // apart, so a certificate lacking one cannot be placed.
         if (!SameIssuer(chain[^1], documentSigner))
         {
-            return (Error(ErrorCodes.StatusInvalid,
+            return new(Error(ErrorCodes.StatusInvalid,
                 "The top of the MSO revocation list's chain was not issued by the credential's Document Signer's issuer, by name and authority key identifier. "
-                + CarryTheIssuer + " " + NoAnchorCanFixThis), null);
+                + CarryTheIssuer + " " + NoAnchorCanFixThis), null, null);
         }
 
-        return await SeamRefusesAsync(
+        // The anchor the seam placed the list on lies beyond the list's own chain, so every certificate in it is judged.
+        var (seamRefusal, seamSigner) = await SeamRefusesAsync(
             resolver, chain[0].Subject, token.CertificateChain, anchor, asConfiguredAnchor: null, token, chain[0], ct).ConfigureAwait(false);
+        return new(seamRefusal, seamSigner, null);
     }
 
     /// <summary>
