@@ -88,6 +88,21 @@ internal static class CriticalExtensions
     private const string CpsQualifier = "1.3.6.1.5.5.7.2.1";
     private const string UserNoticeQualifier = "1.3.6.1.5.5.7.2.2";
 
+    /// <summary>
+    /// Why a certificate of <paramref name="path"/> cannot be relied on for its extensions; null when every one can.
+    /// The certificate equal to <paramref name="anchor"/> by bytes is left out: RFC 5280 section 6.1.1 takes the
+    /// trust anchor as an input to path validation, not as a certificate in the path. Every certificate is judged when
+    /// <paramref name="anchor"/> is null or is not in <paramref name="path"/>.
+    /// </summary>
+    /// <remarks>
+    /// The one loop both the trust resolver's built chain and an MSO revocation list's own chain go through. A second
+    /// loop beside it would be free to judge one of them differently.
+    /// </remarks>
+    internal static string? UnprocessableBelow(IEnumerable<X509Certificate2> path, ReadOnlyMemory<byte>? anchor) =>
+        path.Where(certificate => anchor is not { } bytes || !certificate.RawData.AsSpan().SequenceEqual(bytes.Span))
+            .Select(Unprocessable)
+            .FirstOrDefault(reason => reason is not null);
+
     /// <summary>Why <paramref name="certificate"/> cannot be relied on for its extensions; null when it can.</summary>
     internal static string? Unprocessable(X509Certificate2 certificate)
     {

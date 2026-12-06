@@ -544,13 +544,18 @@ public sealed partial class MsoRevocationTests : IDisposable
     }
 
     private static X509Certificate2 CertificateAuthority(
-        string subject, ECDsa key, X509Certificate2? issuer, ECDsa? issuerKey, bool withKeyId = false)
+        string subject, ECDsa key, X509Certificate2? issuer, ECDsa? issuerKey, bool withKeyId = false, X509Extension? extra = null)
     {
         var request = new CertificateRequest(subject, key, HashAlgorithmName.SHA256);
         request.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
         if (withKeyId)
         {
             request.CertificateExtensions.Add(new X509SubjectKeyIdentifierExtension(request.PublicKey, false));
+        }
+
+        if (extra is not null)
+        {
+            request.CertificateExtensions.Add(extra);
         }
 
         var notBefore = DateTimeOffset.UtcNow.AddMinutes(-5);
