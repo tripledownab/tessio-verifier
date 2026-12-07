@@ -38,12 +38,16 @@ public sealed class CrlFailureTests : CrlTestBase
         using var subject = Subject(Cdp("ca.crl"));
         _server.Delayed["ca.crl"] = Timeout.InfiniteTimeSpan;
         var checker = new CrlChecker(Loopback, FetchTimeout, _clock);
-        await checker.CheckAsync(subject, _ca, default);
+        var (_, first) = await checker.CheckAsync(subject, _ca, default);
 
         var again = Stopwatch.StartNew();
         var (answer, why) = await checker.CheckAsync(subject, _ca, default);
         again.Stop();
 
+        // The configured timeout ended the fetch. Had only the library's request cap (OutboundFetch.RequestTimeout)
+        // ended it, the fetch would have waited the cap out and the reason would read "could not be fetched: The CRL
+        // did not arrive within" the cap's seconds, which "did not arrive" alone matches too.
+        Assert.Contains($"did not arrive within {FetchTimeout.TotalSeconds} seconds", first, StringComparison.Ordinal);
         Assert.Equal(CrlAnswer.Unknown, answer);
         Assert.Contains("did not arrive", why, StringComparison.Ordinal);
         Assert.True(again.Elapsed < TimeSpan.FromMilliseconds(300), $"the second check took {again.Elapsed}");
