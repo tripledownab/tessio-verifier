@@ -61,8 +61,8 @@ public sealed class DcApiPresentationRequestBuilder
     /// <summary>Builds the request.</summary>
     /// <exception cref="ArgumentException">
     /// The options name no expected origin or one that is not a serialized origin, lack
-    /// <c>vp_formats_supported</c>, ask for an encrypted response without exactly one key or sign under the
-    /// <c>origin:</c> prefix.
+    /// <c>vp_formats_supported</c>, ask for an encrypted response without exactly one key, sign under the
+    /// <c>origin:</c> prefix or carry a malformed <c>verifier_info</c>.
     /// </exception>
     /// <exception cref="InvalidOperationException">A signed request was asked of a builder with no signing options.</exception>
     public DcApiPresentationRequest Build(DcApiPresentationRequestOptions options)
@@ -81,7 +81,8 @@ public sealed class DcApiPresentationRequestBuilder
             ["nonce"] = options.Nonce,
             ["dcql_query"] = JsonNode.Parse(options.DcqlQueryJson),
         };
-        RequestObjectClaims.AddOptionalMembers(parameters, options.ClientMetadataJson, options.TransactionDataJson);
+        RequestObjectClaims.AddOptionalMembers(
+            parameters, options.ClientMetadataJson, options.TransactionDataJson, options.VerifierInfoJson);
 
         // Each rule below refuses here, where the mistake is made, a request no wallet could answer or no verifier
         // could bind.

@@ -51,6 +51,12 @@ public sealed record DcApiPresentationRequestOptions
     public string? TransactionDataJson { get; init; }
 
     /// <summary>
+    /// Optional <c>verifier_info</c> as a JSON array, with the same shape and checks as
+    /// <see cref="PresentationRequestOptions.VerifierInfoJson"/>.
+    /// </summary>
+    public string? VerifierInfoJson { get; init; }
+
+    /// <summary>
     /// The client identifier, including its prefix (for example <c>x509_hash:...</c> from
     /// <see cref="ClientIdentifier.X509Hash"/>). Set for a signed request, null for an unsigned one.
     /// </summary>

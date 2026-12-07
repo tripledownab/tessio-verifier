@@ -60,6 +60,15 @@ public sealed class AvPresentationRequestBuilder : IAvPresentationRequestBuilder
                 "is identified by the redirect_uri client identifier scheme. Leave ClientMetadataJson null.");
         }
 
+        // The query string below carries a fixed set of parameters, so a verifier_info value would be dropped
+        // without a word. Refused instead, like client_metadata above.
+        if (options.VerifierInfoJson is not null)
+        {
+            throw new InvalidOperationException(
+                "The AV Profile request carries no verifier_info. Leave VerifierInfoJson null. Send a request that needs "
+                + "it through another builder.");
+        }
+
         // SPEC: A.6 — "The client identifier scheme MUST be redirect_uri followed by the response_uri".
         // Checked rather than constructed here: the caller owns client_id, and a builder quietly rewriting
         // it would hide a caller that disagrees with itself about who the verifier is.
