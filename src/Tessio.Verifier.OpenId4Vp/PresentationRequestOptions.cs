@@ -5,7 +5,8 @@ namespace Tessio.Verifier.OpenId4Vp;
 /// </summary>
 /// <remarks>
 /// FROZEN contract (contracts-v0). Forward-compatible: new optional inputs may be added as init-only properties
-/// in later contract versions without breaking existing callers.
+/// in later contract versions without breaking existing callers. Extended additively with the optional
+/// <see cref="VerifierInfoJson"/>; no existing member changed.
 /// </remarks>
 public sealed record PresentationRequestOptions
 {
@@ -60,4 +61,13 @@ public sealed record PresentationRequestOptions
     /// for transaction-integrity scenarios (e.g., binding a presentation to a payment confirmation).
     /// </summary>
     public string? TransactionDataJson { get; init; }
+
+    /// <summary>
+    /// Optional attestations about the verifier (OpenID4VP <c>verifier_info</c>) as a JSON array, for example a
+    /// registration certificate a wallet requires before it shows the request. Each entry has a <c>format</c>, a
+    /// <c>data</c> and optionally <c>credential_ids</c>, which must name credential queries in
+    /// <see cref="DcqlQueryJson"/>. The builder refuses a value without that shape.
+    /// </summary>
+    // SPEC: OpenID4VP 1.0 §5.1, verifier_info.
+    public string? VerifierInfoJson { get; init; }
 }

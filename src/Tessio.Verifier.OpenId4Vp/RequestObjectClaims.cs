@@ -44,16 +44,23 @@ internal static class RequestObjectClaims
             payload["state"] = options.State;
         }
 
-        AddOptionalMembers(payload, options.ClientMetadataJson, options.TransactionDataJson);
+        AddOptionalMembers(payload, options.ClientMetadataJson, options.TransactionDataJson, options.VerifierInfoJson);
         return payload;
     }
 
     /// <summary>
-    /// Adds <c>client_metadata</c> and <c>transaction_data</c> when given: members both transports carry,
-    /// written here once so a redirect request and a Digital Credentials API request encode them alike.
+    /// Adds <c>client_metadata</c>, <c>transaction_data</c> and <c>verifier_info</c> when given: members both
+    /// transports carry, written here once so a redirect request and a Digital Credentials API request encode
+    /// them alike. Call it after <c>dcql_query</c> is set, which <c>verifier_info</c> is checked against.
     /// </summary>
-    public static void AddOptionalMembers(JsonObject payload, string? clientMetadataJson, string? transactionDataJson)
+    public static void AddOptionalMembers(
+        JsonObject payload, string? clientMetadataJson, string? transactionDataJson, string? verifierInfoJson)
     {
+        if (verifierInfoJson is not null)
+        {
+            payload["verifier_info"] = VerifierInfo.Parse(verifierInfoJson, payload["dcql_query"], "options.VerifierInfoJson");
+        }
+
         if (clientMetadataJson is not null)
         {
             payload["client_metadata"] = JsonNode.Parse(clientMetadataJson);
