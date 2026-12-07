@@ -382,10 +382,8 @@ public sealed class StaticTrustListResolver : ITrustListResolver
                 // RFC 5280 section 6.1.1 takes the trust anchor as an input to path validation, not as a
                 // certificate in the path, and the operator chose it. Before revocation, so a chain refused here
                 // fetches nothing.
-                var unprocessable = chain.ChainElements
-                    .Take(chain.ChainElements.Count - 1)
-                    .Select(element => CriticalExtensions.Unprocessable(element.Certificate))
-                    .FirstOrDefault(reason => reason is not null);
+                var unprocessable = CriticalExtensions.UnprocessableBelow(
+                    chain.ChainElements.Select(element => element.Certificate), configured.RawData);
                 if (unprocessable is not null)
                 {
                     return (false, unprocessable, MatchedAnchor.From(configured), null);
