@@ -18,7 +18,7 @@ public sealed class CrlCacheTests : CrlTestBase
         using var renamed = CaRequest("CN=CRL Test CA Renamed", crlSign: true)
             .CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddYears(1));
         _server.Served["ca.crl"] = Crl();
-        var checker = new CrlChecker(Loopback, TimeSpan.FromSeconds(2), _clock);
+        var checker = Checker();
 
         Assert.Equal(CrlAnswer.NotRevoked, (await checker.CheckAsync(subject, _ca, default)).Answer);
         var (answer, why) = await checker.CheckAsync(subject, renamed, default);

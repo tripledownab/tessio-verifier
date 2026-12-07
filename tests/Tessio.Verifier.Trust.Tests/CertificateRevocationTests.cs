@@ -19,7 +19,7 @@ public sealed class CertificateRevocationTests : IDisposable
 {
     private const string Issuer = "https://issuer.example";
 
-    private static readonly HttpClient Loopback = new();
+    private static HttpClient Loopback => CrlServer.Client;
 
     private readonly ECDsa _rootKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
     private readonly ECDsa _intermediateKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
@@ -217,7 +217,7 @@ public sealed class CertificateRevocationTests : IDisposable
         using var pki = Pki();
         Serve(pki, revokeLeaf: true);
         var resolver = new StaticTrustListResolver([Issuer], "static", [pki.Leaf], null,
-            new CertificateRevocationPolicy { FetchTimeout = TimeSpan.FromSeconds(2), HttpClient = Loopback });
+            new CertificateRevocationPolicy { FetchTimeout = CrlServer.ArrivesInTime, HttpClient = Loopback });
 
         var status = await resolver.ResolveAsync(Issuer, pki.Presented);
 
@@ -236,7 +236,7 @@ public sealed class CertificateRevocationTests : IDisposable
         using var strictRoot = CaRequest($"CN=Strict Root {Guid.NewGuid():N}", strictKey)
             .CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddYears(1));
         var resolver = new StaticTrustListResolver([Issuer], "static", [pki.Root, strictRoot], null,
-            new CertificateRevocationPolicy { AnchorsRequiringStatus = [strictRoot], FetchTimeout = TimeSpan.FromSeconds(2), HttpClient = Loopback });
+            new CertificateRevocationPolicy { AnchorsRequiringStatus = [strictRoot], FetchTimeout = CrlServer.ArrivesInTime, HttpClient = Loopback });
 
         var status = await resolver.ResolveAsync(Issuer, pki.Presented);
 
@@ -249,7 +249,7 @@ public sealed class CertificateRevocationTests : IDisposable
         using var pki = Pki();
         using var sameRoot = Copy(pki.Root);
         var resolver = new StaticTrustListResolver([Issuer], "static", [pki.Root], null,
-            new CertificateRevocationPolicy { AnchorsRequiringStatus = [sameRoot], FetchTimeout = TimeSpan.FromSeconds(2), HttpClient = Loopback });
+            new CertificateRevocationPolicy { AnchorsRequiringStatus = [sameRoot], FetchTimeout = CrlServer.ArrivesInTime, HttpClient = Loopback });
 
         var status = await resolver.ResolveAsync(Issuer, pki.Presented);
 
@@ -374,7 +374,7 @@ public sealed class CertificateRevocationTests : IDisposable
         new([Issuer], "static", [pki.Root], null, new CertificateRevocationPolicy
         {
             AnchorsRequiringStatus = required ? [pki.Root] : [],
-            FetchTimeout = TimeSpan.FromSeconds(2),
+            FetchTimeout = CrlServer.ArrivesInTime,
             HttpClient = Loopback,
         });
 
