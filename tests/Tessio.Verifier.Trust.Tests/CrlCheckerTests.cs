@@ -110,7 +110,9 @@ public sealed class CrlCheckerTests : CrlTestBase
         var (answer, reason) = await Check(subject);
 
         Assert.Equal(CrlAnswer.Unknown, answer);
-        Assert.Contains(why, reason, StringComparison.Ordinal);
+        // The whole reason on failure: Assert.Contains cuts it off after the URL, which once left a CI failure here
+        // with its cause unrecorded.
+        Assert.True(reason?.Contains(why, StringComparison.Ordinal) == true, $"Expected \"{why}\" in: {reason}");
     }
 
     [Fact]
@@ -149,7 +151,7 @@ public sealed class CrlCheckerTests : CrlTestBase
             ca, System.Numerics.BigInteger.One, _clock.GetUtcNow().AddDays(1), HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1,
             _clock.GetUtcNow().AddMinutes(-5));
 
-        Assert.Equal(CrlAnswer.Revoked, (await new CrlChecker(Loopback, TimeSpan.FromSeconds(2), _clock).CheckAsync(subject, ca, default)).Answer);
+        Assert.Equal(CrlAnswer.Revoked, (await Checker().CheckAsync(subject, ca, default)).Answer);
     }
 
     [Fact]
@@ -193,7 +195,7 @@ public sealed class CrlCheckerTests : CrlTestBase
         using var subject = Subject(Cdp("ca.crl"), ca);
         _server.Served["ca.crl"] = Crl(revoked: subject.SerialNumberBytes.ToArray());
 
-        var (answer, reason) = await new CrlChecker(Loopback, TimeSpan.FromSeconds(2), _clock).CheckAsync(subject, ca, default);
+        var (answer, reason) = await Checker().CheckAsync(subject, ca, default);
 
         Assert.Equal(CrlAnswer.Unknown, answer);
         Assert.Contains("not allowed to sign CRLs", reason, StringComparison.Ordinal);
@@ -213,7 +215,7 @@ public sealed class CrlCheckerTests : CrlTestBase
         using var subject = Subject(Cdp("ca.crl"), ca);
         _server.Served["ca.crl"] = Crl(revoked: subject.SerialNumberBytes.ToArray());
 
-        var (answer, reason) = await new CrlChecker(Loopback, TimeSpan.FromSeconds(2), _clock).CheckAsync(subject, ca, default);
+        var (answer, reason) = await Checker().CheckAsync(subject, ca, default);
 
         Assert.Equal(CrlAnswer.Unknown, answer);
         Assert.Contains("not allowed to sign CRLs", reason, StringComparison.Ordinal);
@@ -234,7 +236,7 @@ public sealed class CrlCheckerTests : CrlTestBase
         using var subject = Subject(Cdp("ca.crl"), ca);
         _server.Served["ca.crl"] = Crl(revoked: subject.SerialNumberBytes.ToArray());
 
-        var (answer, reason) = await new CrlChecker(Loopback, TimeSpan.FromSeconds(2), _clock).CheckAsync(subject, ca, default);
+        var (answer, reason) = await Checker().CheckAsync(subject, ca, default);
 
         Assert.Equal(CrlAnswer.Unknown, answer);
         Assert.Contains("not allowed to sign CRLs", reason, StringComparison.Ordinal);

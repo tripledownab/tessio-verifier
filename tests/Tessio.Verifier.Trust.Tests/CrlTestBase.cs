@@ -7,7 +7,7 @@ namespace Tessio.Verifier.Trust.Tests;
 /// <summary>A CA, a CRL server, a clock and builders for certificates and CRLs written by hand.</summary>
 public abstract class CrlTestBase : IDisposable
 {
-    private protected static readonly HttpClient Loopback = new();
+    private protected static HttpClient Loopback => CrlServer.Client;
     private protected static readonly Asn1Tag Context0 = new(TagClass.ContextSpecific, 0, isConstructed: true);
 
     private protected readonly CrlServer _server = new();
@@ -23,7 +23,7 @@ public abstract class CrlTestBase : IDisposable
 
     private protected Task<(CrlAnswer Answer, string? Why)> Check(X509Certificate2 subject) => Checker().CheckAsync(subject, _ca, default);
 
-    private protected CrlChecker Checker() => new(Loopback, TimeSpan.FromSeconds(2), _clock);
+    private protected CrlChecker Checker() => new(Loopback, CrlServer.ArrivesInTime, _clock);
 
     private protected static (string, bool, byte[]) Trailing((string Oid, bool Critical, byte[] Value) extension) =>
         (extension.Oid, extension.Critical, [.. extension.Value, 5, 0]);

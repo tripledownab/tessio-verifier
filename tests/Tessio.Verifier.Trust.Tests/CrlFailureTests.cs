@@ -11,14 +11,11 @@ public sealed class CrlFailureTests : CrlTestBase
     // For a host that does not answer, so a test waits it out quickly.
     private static readonly TimeSpan FetchTimeout = TimeSpan.FromSeconds(1);
 
-    // For a fetch that must succeed, so a loaded runner cannot turn it into a timeout.
-    private static readonly TimeSpan Generous = TimeSpan.FromSeconds(10);
-
     [Fact]
     public async Task A_crl_that_could_not_be_fetched_is_not_asked_for_again_for_a_minute()
     {
         using var subject = Subject(Cdp("ca.crl"));
-        var checker = new CrlChecker(Loopback, Generous, _clock);
+        var checker = Checker();
 
         await checker.CheckAsync(subject, _ca, default);
         _clock.Now += TimeSpan.FromSeconds(59);
@@ -58,7 +55,7 @@ public sealed class CrlFailureTests : CrlTestBase
     {
         using var subject = Subject(Cdp("ca.crl"));
         _server.Served["ca.crl"] = Crl();
-        var checker = new CrlChecker(Loopback, TimeSpan.FromSeconds(10), _clock);
+        var checker = Checker();
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
             () => checker.CheckAsync(subject, _ca, new CancellationToken(canceled: true)));
@@ -92,7 +89,7 @@ public sealed class CrlFailureTests : CrlTestBase
         _server.Served["clean.crl"] = Crl();
         _server.Served["listing.crl"] = Crl(revoked: subject.SerialNumberBytes.ToArray());
         _server.Delayed["listing.crl"] = TimeSpan.FromMilliseconds(300);
-        var checker = new CrlChecker(Loopback, TimeSpan.FromSeconds(10), _clock);
+        var checker = Checker();
 
         Assert.Equal(CrlAnswer.Revoked, (await checker.CheckAsync(subject, _ca, default)).Answer);
     }
@@ -147,7 +144,7 @@ public sealed class CrlFailureTests : CrlTestBase
     {
         // The price of remembering a failure, pinned: for that minute the CRL is not asked for.
         using var subject = Subject(Cdp("ca.crl"));
-        var checker = new CrlChecker(Loopback, Generous, _clock);
+        var checker = Checker();
         Assert.Equal(CrlAnswer.Unknown, (await checker.CheckAsync(subject, _ca, default)).Answer);
         _server.Served["ca.crl"] = Crl(revoked: subject.SerialNumberBytes.ToArray());
 
@@ -164,7 +161,7 @@ public sealed class CrlFailureTests : CrlTestBase
         // The second location answers from what it kept. The first, named before it, has nothing to give.
         using var subject = Subject(Cdp("first.crl", also: "second.crl"));
         _server.Served["second.crl"] = Crl(revoked: subject.SerialNumberBytes.ToArray(), lifetime: TimeSpan.FromDays(7));
-        var checker = new CrlChecker(Loopback, Generous, _clock);
+        var checker = Checker();
         Assert.Equal(CrlAnswer.Revoked, (await checker.CheckAsync(subject, _ca, default)).Answer);
 
         // An hour on, the second fails and is remembered, so its kept CRL is what it gives. The first hangs.
@@ -186,7 +183,7 @@ public sealed class CrlFailureTests : CrlTestBase
         // attacker who spends the wait cannot make an old CRL answer for one that has since revoked.
         using var subject = Subject(Cdp("ca.crl"));
         _server.Served["ca.crl"] = Crl(lifetime: TimeSpan.FromDays(7));
-        var checker = new CrlChecker(Loopback, Generous, _clock);
+        var checker = Checker();
         Assert.Equal(CrlAnswer.NotRevoked, (await checker.CheckAsync(subject, _ca, default)).Answer);
         _clock.Now += TimeSpan.FromMinutes(61);
 
@@ -255,7 +252,7 @@ public sealed class CrlFailureTests : CrlTestBase
     {
         using var subject = Subject(Cdp("ca.crl"));
         _server.Served["ca.crl"] = Crl(lifetime: TimeSpan.FromDays(7));
-        var checker = new CrlChecker(Loopback, Generous, _clock);
+        var checker = Checker();
         Assert.Equal(CrlAnswer.NotRevoked, (await checker.CheckAsync(subject, _ca, default)).Answer);
         _clock.Now += TimeSpan.FromMinutes(61);
         _server.Served["ca.crl"] = Crl(revoked: subject.SerialNumberBytes.ToArray());
@@ -272,7 +269,7 @@ public sealed class CrlFailureTests : CrlTestBase
         _server.Served["clean.crl"] = Crl();
         _server.Served["listing.crl"] = Crl(revoked: subject.SerialNumberBytes.ToArray());
         _server.Delayed["listing.crl"] = TimeSpan.FromMilliseconds(300);
-        var checker = new CrlChecker(Loopback, Generous, _clock);
+        var checker = Checker();
         Assert.Equal(CrlAnswer.Revoked, (await checker.CheckAsync(subject, _ca, default)).Answer);
 
         Assert.Equal(CrlAnswer.Revoked, (await checker.CheckAsync(subject, _ca, default)).Answer);

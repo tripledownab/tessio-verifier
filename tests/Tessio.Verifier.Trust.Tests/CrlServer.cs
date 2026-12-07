@@ -14,6 +14,21 @@ internal sealed class CrlServer : IDisposable
     private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
     private readonly CancellationTokenSource _stop = new();
 
+    /// <summary>
+    /// The client every CRL test fetches from this server with. No proxy, as the library's own client: the default
+    /// handler consults the system's proxy settings first, which can cost time before loopback is even tried.
+    /// </summary>
+    public static HttpClient Client { get; } = new(new SocketsHttpHandler { UseProxy = false });
+
+    /// <summary>
+    /// The fetch budget for a test that expects its CRL to arrive and measures no time. Loopback answers in
+    /// milliseconds, but on a loaded CI runner a test here has run past a two-second budget, and a test about
+    /// something else should not fail on that. It is the cap the library puts on every request
+    /// (<see cref="OutboundFetch.RequestTimeout"/>), so a larger budget would buy nothing. A test about timing
+    /// sets its own budget, and a short one stays sensitive to a slow runner by design.
+    /// </summary>
+    public static TimeSpan ArrivesInTime => OutboundFetch.RequestTimeout;
+
     public CrlServer()
     {
         _listener.Start();
