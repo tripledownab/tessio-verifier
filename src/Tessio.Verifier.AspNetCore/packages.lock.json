@@ -13,8 +13,8 @@
       },
       "Microsoft.Bcl.Cryptography": {
         "type": "Transitive",
-        "resolved": "10.0.2",
-        "contentHash": "LG9Yll3B5aNpxv0+D47g6LiOiKBIlodhcHdQwcYzo8VeexFLGqx5ymetmA2aBRyo9cCcWsQWrFsdbsr8LvmWDw=="
+        "resolved": "10.0.16",
+        "contentHash": "RwBTKBhOWE9vu8iX9RQPoEooRSaBwGdQMK+fRRjzan21cmjstnitC5d31xmxzdtXnpxXSFVhw1GZFOIo7NTHkA=="
       },
       "Microsoft.IdentityModel.Abstractions": {
         "type": "Transitive",
@@ -61,29 +61,30 @@
       },
       "System.Security.Cryptography.Cose": {
         "type": "Transitive",
-        "resolved": "10.0.15",
-        "contentHash": "jLvMZbs5Ki8Yt9tZ+9xoSeG1LLL3qDVnM1puyyRYAyu9qpEyojy6DYBtpTDI+ymcCmTD0/5JyCF6Q51DztVu2w=="
+        "resolved": "10.0.16",
+        "contentHash": "qaBr8MCfiKSPSNKSXvp55FMm21Ah/6U75uWi7nsO8iECqu+R08nubmFYvhwzzNNeznpl7UT1sjs4mtWujf+trw=="
       },
       "tessio.verifier.core": {
         "type": "Project",
         "dependencies": {
+          "Microsoft.Bcl.Cryptography": "[10.0.16, )",
           "Microsoft.IdentityModel.JsonWebTokens": "[8.23.0, )",
-          "Tessio.Verifier.Trust": "[0.30.3, )"
+          "Tessio.Verifier.Trust": "[0.47.0, )"
         }
       },
       "tessio.verifier.core.mdoc": {
         "type": "Project",
         "dependencies": {
-          "System.Security.Cryptography.Cose": "[10.0.15, )",
-          "Tessio.Verifier.Core": "[0.30.3, )"
+          "System.Security.Cryptography.Cose": "[10.0.16, )",
+          "Tessio.Verifier.Core": "[0.47.0, )"
         }
       },
       "tessio.verifier.openid4vp": {
         "type": "Project",
         "dependencies": {
           "Microsoft.IdentityModel.JsonWebTokens": "[8.23.0, )",
-          "Tessio.Verifier.Core": "[0.30.3, )",
-          "Tessio.Verifier.Trust": "[0.30.3, )"
+          "Tessio.Verifier.Core": "[0.47.0, )",
+          "Tessio.Verifier.Trust": "[0.47.0, )"
         }
       },
       "tessio.verifier.trust": {
@@ -102,10 +103,10 @@
       },
       "Microsoft.Bcl.Cryptography": {
         "type": "Transitive",
-        "resolved": "10.0.15",
-        "contentHash": "hJw6ERV3MBPjI/nhGPAUQMLBhc0xu2UPxcUuKPgrhsGiV0uKEcZknXICvo14PL+v37U9SdZFCUYo19qbkvLg3A==",
+        "resolved": "10.0.16",
+        "contentHash": "RwBTKBhOWE9vu8iX9RQPoEooRSaBwGdQMK+fRRjzan21cmjstnitC5d31xmxzdtXnpxXSFVhw1GZFOIo7NTHkA==",
         "dependencies": {
-          "System.Formats.Asn1": "10.0.15"
+          "System.Formats.Asn1": "10.0.16"
         }
       },
       "Microsoft.IdentityModel.Abstractions": {
@@ -153,44 +154,45 @@
       },
       "System.Formats.Asn1": {
         "type": "Transitive",
-        "resolved": "10.0.15",
-        "contentHash": "v74r4sIPf6jj80nBIISv4duxjrEvuyAOPQFHb7EePO7elvjfjGsdMpG8lbTm1nG+osyvXLg80A9qsygaTfsjrQ=="
+        "resolved": "10.0.16",
+        "contentHash": "FZ6x92fgHOP4GqR057MnW0iIJUUwPhgCnjZ098JMeZHkQKRTEJlsVTjcLzYpbI8AYbQuJjrb6OT9nNnwGvLKCQ=="
       },
       "System.Formats.Cbor": {
         "type": "Transitive",
-        "resolved": "10.0.15",
-        "contentHash": "8EBB814RXFnm/Klsuil8A6r+n6zvz4L/rQ1ROamxDZDt8lIjUl0tbSGlsYzea1jr/4V3Q6TNQbWfU/C8tjwPDQ=="
+        "resolved": "10.0.16",
+        "contentHash": "vJ67m0kqEDWG59y8K1wYYLkcXXGfaoAILB2nG5KK4DgGspZXvlmwDtQcxRq4RCzaG1ad2wK9Q8nvhMtrYLMF9A=="
       },
       "System.Security.Cryptography.Cose": {
         "type": "Transitive",
-        "resolved": "10.0.15",
-        "contentHash": "jLvMZbs5Ki8Yt9tZ+9xoSeG1LLL3qDVnM1puyyRYAyu9qpEyojy6DYBtpTDI+ymcCmTD0/5JyCF6Q51DztVu2w==",
+        "resolved": "10.0.16",
+        "contentHash": "qaBr8MCfiKSPSNKSXvp55FMm21Ah/6U75uWi7nsO8iECqu+R08nubmFYvhwzzNNeznpl7UT1sjs4mtWujf+trw==",
         "dependencies": {
-          "Microsoft.Bcl.Cryptography": "10.0.15",
-          "System.Formats.Cbor": "10.0.15"
+          "Microsoft.Bcl.Cryptography": "10.0.16",
+          "System.Formats.Cbor": "10.0.16"
         }
       },
       "tessio.verifier.core": {
         "type": "Project",
         "dependencies": {
+          "Microsoft.Bcl.Cryptography": "[10.0.16, )",
           "Microsoft.IdentityModel.JsonWebTokens": "[8.23.0, )",
-          "Tessio.Verifier.Trust": "[0.30.3, )"
+          "Tessio.Verifier.Trust": "[0.47.0, )"
         }
       },
       "tessio.verifier.core.mdoc": {
         "type": "Project",
         "dependencies": {
-          "System.Formats.Cbor": "[10.0.15, )",
-          "System.Security.Cryptography.Cose": "[10.0.15, )",
-          "Tessio.Verifier.Core": "[0.30.3, )"
+          "System.Formats.Cbor": "[10.0.16, )",
+          "System.Security.Cryptography.Cose": "[10.0.16, )",
+          "Tessio.Verifier.Core": "[0.47.0, )"
         }
       },
       "tessio.verifier.openid4vp": {
         "type": "Project",
         "dependencies": {
           "Microsoft.IdentityModel.JsonWebTokens": "[8.23.0, )",
-          "Tessio.Verifier.Core": "[0.30.3, )",
-          "Tessio.Verifier.Trust": "[0.30.3, )"
+          "Tessio.Verifier.Core": "[0.47.0, )",
+          "Tessio.Verifier.Trust": "[0.47.0, )"
         }
       },
       "tessio.verifier.trust": {

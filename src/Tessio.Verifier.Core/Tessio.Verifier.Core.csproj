@@ -6,6 +6,9 @@
 
   <ItemGroup>
     <PackageReference Include="Microsoft.IdentityModel.JsonWebTokens" Version="8.23.0" />
+    <!-- Raised above the 10.0.2 that IdentityModel asks for, which carries CVE-2026-128145. No
+         IdentityModel release asks for a fixed version yet; drop this once one does. -->
+    <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
   </ItemGroup>
 
   <ItemGroup>
