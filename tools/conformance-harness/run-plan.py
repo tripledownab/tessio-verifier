@@ -29,6 +29,10 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+# The release gate's own answer to "is this suite current", so recorder and gate cannot disagree.
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
+import oidf_suite  # noqa: E402
+
 # The two ends name the same variant differently. A suite plan's credential_format is sd_jwt_vc or
 # iso_mdl, and the harness's Request:CredentialFormat is the OpenID4VP format identifier, so comparing
 # the strings directly reports a mismatch on a CORRECT pairing. One mapping, here, because a second copy
@@ -75,10 +79,11 @@ EXPECTED = {
     "oid4vp-1final-verifier-invalid-kb-jwt-aud": REJECT,
     "oid4vp-1final-verifier-kb-jwt-iat-in-past": REJECT,
     "oid4vp-1final-verifier-kb-jwt-iat-in-future": REJECT,
-    # Revocation, as the hosted OpenID Foundation suite's own module summaries describe these modules; they are
-    # not in the suite's public source yet. A credential its list marks revoked, one whose identifier is on an
-    # identifier list (mdoc), and one that carries no status at all, which must be accepted because status is
-    # optional.
+    # SD-JWT VC only: a credential whose vct is not among the query's vct_values and does not inherit from one.
+    # The module summary says the verifier "must reject this presentation".
+    "oid4vp-1final-verifier-wrong-vct": REJECT,
+    # Revocation: a credential its list marks revoked, one whose identifier is on an identifier list (mdoc) and one
+    # that carries no status at all. The last must be accepted, because status is optional.
     "oid4vp-1final-verifier-present-revoked-credential": REJECT,
     "oid4vp-1final-verifier-present-credential-on-identifier-list": REJECT,
     "oid4vp-1final-verifier-present-credential-without-status": ACCEPT,
@@ -484,7 +489,39 @@ def record_refusal(tested_tree, head_tree):
     return None
 
 
-def record_run(path, plan_id, plan, module_count, tested_tree):
+def suite_version(suite):
+    """The running suite's version and revision, from its own /api/server."""
+    status, text = http(f"{suite}/api/server", timeout=30)
+    if status != 200:
+        sys.exit(f"the suite's /api/server answered {status}, so its version is unknown. Nothing was run.")
+    server = json.loads(text)
+    return {"version": server.get("version"), "revision": server.get("revision")}
+
+
+def require_current_suite(suite, recording, plan):
+    """Stop before any module when a recording would be made on a suite older than the newest release. Stop
+    too when its plan was made by another suite version. A regression run on an old suite or plan is allowed and says so,
+    because it can still show a defect.
+
+    The plan matters as much as the suite: the suite stores a plan's module list when the plan is created and
+    never updates it, so an old plan run on a new suite runs the old modules. The plan carries the suite version
+    that made it. A recording needs that to be the running suite's."""
+    running = suite_version(suite)
+    try:
+        reason = oidf_suite.behind(running["version"], oidf_suite.newest_release())
+    except oidf_suite.SuiteVersionUnknown as e:
+        reason = f"its currency is unknown ({e})"
+    if not reason and plan.get("version") != running["version"]:
+        reason = (f"the plan was made by suite {plan.get('version')}, not the running {running['version']}, so it "
+                  "holds that suite's modules. Use --clone-plan to make it afresh")
+    if reason and recording:
+        sys.exit(f"Not recording: {reason}. RELEASING.md step 2 says how. Nothing was run.")
+    if reason:
+        print(f"WARNING: {reason}. This run cannot be recorded.\n")
+    return running
+
+
+def record_run(path, plan_id, plan, module_count, tested_tree, suite):
     """Stamp a passing run into the release gate's record, keyed by credential format.
 
     Keyed by the git TREE of src/, not by the commit, because the version bump and this record are both
@@ -521,6 +558,8 @@ def record_run(path, plan_id, plan, module_count, tested_tree):
         "version": version.group(1) if version else None,
         "planId": plan_id,
         "modules": module_count,
+        # The gate refuses a run on a suite older than the newest release (oidf_suite.py).
+        "suite": suite,
         "ranAt": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d"),
     }
     file.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
@@ -543,6 +582,7 @@ def main():
 
     source_plan, harness, tested_tree = preflight(args)
     args.plan_id, plan = resolve_plan(args.suite, args.plan, args.clone_plan, source_plan)
+    suite = require_current_suite(args.suite, bool(args.record), plan)
     modules = [m["testModule"] for m in plan["modules"]]
 
     print(f"plan {args.plan_id}: {plan.get('description') or plan.get('planName')}")
@@ -553,6 +593,9 @@ def main():
         # The harness can be restarted or reconfigured between modules, deliberately or by a watcher.
         # Every setting the preflight checked, and the per-process instance id, must be what they were:
         # a restart loses sessions, and another build or config makes the run describe two harnesses.
+        # The suite too: one restarted on another image between modules would run the rest on it.
+        if suite_version(args.suite) != suite:
+            sys.exit(f"the suite's version changed during the run, before {module[22:]}. Nothing was recorded.")
         now = fetch_harness_config(args)
         if now != harness:
             changed = sorted(k for k in harness.keys() | now.keys() if harness.get(k) != now.get(k))
@@ -601,7 +644,7 @@ def main():
     # After the verdict, never before it. A record written ahead of the failure check would survive a
     # run that failed, which is the whole thing the gate exists to prevent.
     if args.record:
-        record_run(args.record, args.plan_id, plan, len(modules), tested_tree)
+        record_run(args.record, args.plan_id, plan, len(modules), tested_tree, suite)
 
 
 if __name__ == "__main__":

@@ -2,6 +2,8 @@ using System.Reflection;
 using Tessio.Verifier.ConformanceHarness;
 using Microsoft.IdentityModel.Tokens;
 using Tessio.Verifier.AspNetCore;
+using Tessio.Verifier.Core;
+using Tessio.Verifier.Core.Mdoc;
 using Tessio.Verifier.OpenId4Vp;
 using Tessio.Verifier.Trust;
 
@@ -70,6 +72,19 @@ builder.Services.AddSingleton<IPresentationRequestBuilder>(new SignedPresentatio
 // ones look like passes. HarnessSettings refuses to start in the mdoc case, where anchors are mandatory.
 builder.Services.AddSingleton<ITrustListResolver>(new StaticTrustListResolver(
     [settings.Issuer], source: "oidf-conformance-suite", trustAnchors: settings.TrustAnchors));
+
+// Registered before AddTessioVerifier, whose own registrations only fill what is missing, so these are the
+// verifiers it uses. They differ from the library's in one thing: the client they fetch status lists with,
+// which reaches the suite's host and nothing else (SuiteFetchClient says why).
+var suiteFetch = SuiteFetchClient.For(new Uri(settings.Issuer));
+builder.Services.AddSingleton<ICredentialVerifier>(sp => new SdJwtVcVerifier(
+    sp.GetRequiredService<ITrustListResolver>(),
+    httpClient: suiteFetch,
+    clock: sp.GetRequiredService<TimeProvider>()));
+builder.Services.AddSingleton(sp => new MdocVerifier(
+    sp.GetRequiredService<ITrustListResolver>(),
+    clock: sp.GetRequiredService<TimeProvider>(),
+    httpClient: suiteFetch));
 
 builder.Services.AddTessioVerifier(options =>
 {

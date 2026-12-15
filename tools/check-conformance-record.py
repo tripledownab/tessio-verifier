@@ -27,9 +27,14 @@ tree, which this gate then refuses until both plans are re-run. `lock_files_miss
 where a `src/` project commits no lock file, or commits it as a symlink, whose target the tree does
 not hold.
 
+THE SUITE MUST BE CURRENT. Each run records the suite's version. The gate refuses a run made on a suite
+older than the newest release the OpenID Foundation has published (oidf_suite.py). A record made weeks
+before the tag on a suite since superseded fails here, not only one made on an old suite. A record without
+the suite's version fails too. When the newest release cannot be read, the gate fails rather than guess.
+
 WHAT IT DOES NOT COVER, stated because the gate would otherwise read as a stronger promise than it is:
-the suite's own version (the harness pulls the `latest` image, so a passing record may have been made
-against an earlier suite), the harness configuration, and anything outside `src/` that can still reach
+a suite that stops naming its releases release-vX.Y.Z, which would leave the newest release read here behind
+the real one without a word. Nor the harness configuration. Nor anything outside `src/` that can still reach
 behaviour, such as the SDK pin in `global.json` or a source file that a build file outside `src/` adds to
 the compile. Lock files pin packages, not source. Like the rest of this gate it guards against
 accidents, not deliberate edits: a build file outside `src/` can still move the lock file elsewhere
@@ -42,6 +47,8 @@ import json
 import pathlib
 import subprocess
 import sys
+
+import oidf_suite
 
 # Both formats, because HAIP certifies them separately and a verifier that passes one can fail the
 # other: they share almost no verification code below the request. The key is the plan's
@@ -103,25 +110,40 @@ def main():
 
     runs = json.loads(record_file.read_text()).get("runs", {})
     expected = src_tree(root)
+    try:
+        newest = oidf_suite.newest_release()
+    except oidf_suite.SuiteVersionUnknown as e:
+        sys.exit(f"Cannot tell whether the recorded suite is current: {e}. The gate does not guess.")
 
     problems = []
     for variant in REQUIRED_VARIANTS:
         run = runs.get(variant)
         if run is None:
             problems.append(f"{variant}: no run recorded")
-        elif run.get("srcTree") != expected:
+            continue
+        if run.get("srcTree") != expected:
             problems.append(
                 f"{variant}: recorded against src tree {run.get('srcTree', '(absent)')[:12]} "
                 f"from {run.get('commit', '(absent)')[:12]}, but this release ships {expected[:12]}")
+        suite = run.get("suite").get("version") if isinstance(run.get("suite"), dict) else None
+        if suite is None:
+            problems.append(f"{variant}: the record does not say which suite version ran")
+            continue
+        try:
+            if reason := oidf_suite.behind(suite, newest):
+                problems.append(f"{variant}: {reason}")
+        except oidf_suite.SuiteVersionUnknown as e:
+            problems.append(f"{variant}: {e}")
 
     if problems:
         print(f"Shipped source is src tree {expected[:12]}, and the conformance record does not cover it:")
         for problem in problems:
             print(f"  {problem}")
-        sys.exit("Re-run both plans and commit the record. See RELEASING.md step 2.")
+        sys.exit("Bring the suite to its newest release, re-run both plans and commit the record. "
+                 "See RELEASING.md step 2.")
 
-    print(f"Conformance record covers src tree {expected[:12]}: "
-          + ", ".join(f"{v} plan {runs[v].get('planId', '?')}" for v in REQUIRED_VARIANTS))
+    print(f"Conformance record covers src tree {expected[:12]} on suite "
+          + ", ".join(f"{v} {runs[v]['suite']['version']} plan {runs[v].get('planId', '?')}" for v in REQUIRED_VARIANTS))
 
 
 if __name__ == "__main__":
