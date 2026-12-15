@@ -30,15 +30,24 @@ across all 27 member states, kept current as trust lists and the ARF evolve.
 
 **That hierarchy is where the EUDIW profile is going, and it is not where it is today.** A production list of PID providers is **not published yet**, so there is nothing for a resolver to read, this library's included.
 
-What exists today. The library reads none of these by itself: it gives you the `ITrustListResolver` seam and a static resolver, and you, or a hosted service, connect a source behind it.
+What exists today. The library fetches none of these by itself: it gives you the `ITrustListResolver` seam and a static resolver. You or a hosted service connect a source behind it.
 
 | Source | State |
 |---|---|
 | The Commission's **age verification trusted list** | Published. Read it on a schedule and drop an anchor outside its validity window |
 | **Pinned anchors** you configure | Available. The route for a pilot or an interoperability issuer, which is how interop testing is done today |
 | A **production PID provider list** | Not published. Nothing to read |
+| A **VICAL** (ISO/IEC 18013-5 Annex C), such as AAMVA's list of US mDL issuers | Published by its provider, who sets the terms for fetching it. `VicalReader` verifies one you have downloaded |
 
 In the library this is the `ITrustListResolver` seam (`Tessio.Verifier.Trust`), with `StaticTrustListResolver` as the shipped implementation. A resolver for any other list is a class behind the same interface, registered in DI, not a change to the verification pipeline.
+
+**Reading a VICAL.** `VicalReader.ReadAsync` (`Tessio.Verifier.Core.Mdoc`) takes the downloaded bytes and a resolver whose only anchor is the provider's root. It checks the signature and the signer's key usage and VICAL extended key usage, then sends the signer's chain to that resolver, so the same chain rules apply as for a credential. It refuses a list past its own `notAfter`, a date that is not RFC 3339 and an entry whose serial number or key identifier disagrees with its certificate. Three things stay yours:
+
+- **Revocation.** Build the resolver with a `CertificateRevocationPolicy` that requires status for the provider's root. Without one, a revoked signer's list is accepted.
+- **Rollback.** Keep the highest `Vical.IssueId` you have accepted and refuse a lower one. Otherwise whoever serves the download can hand you an older list that still names a withdrawn CA.
+- **Freshness.** The reader reports `nextUpdate` and does not judge it: how often to fetch and how long past `nextUpdate` a list may still be used are your policy.
+
+Install `Vical.AnchorsFor(docType)` as the trust anchors for that document type, so a credential's chain still has to verify to one of them. It leaves out an entry whose `certificateProfile` names only uses other than an issuer CA.
 
 ## Two paths to production
 

@@ -429,13 +429,13 @@ internal static class DeviceResponseParser
                         switch (MdocCbor.ReadText(reader))
                         {
                             case "signed":
-                                signed = ReadTDate(reader);
+                                signed = MdocCbor.ReadTDate(reader);
                                 break;
                             case "validFrom":
-                                validFrom = ReadTDate(reader);
+                                validFrom = MdocCbor.ReadTDate(reader);
                                 break;
                             case "validUntil":
-                                validUntil = ReadTDate(reader);
+                                validUntil = MdocCbor.ReadTDate(reader);
                                 break;
                             default:
                                 reader.SkipValue();
@@ -471,16 +471,5 @@ internal static class DeviceResponseParser
             ValidUntil = validUntil.Value,
             StatusEncoded = status,
         };
-    }
-
-    // SPEC: ISO 18013-5 — tdate is #6.0(tstr) with an RFC 3339 timestamp.
-    private static DateTimeOffset ReadTDate(CborReader reader)
-    {
-        if (reader.PeekState() == CborReaderState.Tag)
-        {
-            reader.ReadTag();
-        }
-
-        return DateTimeOffset.Parse(MdocCbor.ReadText(reader), System.Globalization.CultureInfo.InvariantCulture);
     }
 }

@@ -241,14 +241,15 @@ public sealed class StaticTrustListResolver : ITrustListResolver
         // failed its own validity window comes back with an anchor named, and reporting that as a
         // non-anchoring failure sends the reader hunting for a missing or wrong certificate instead of an
         // expired one. Two different causes deserve two different sentences, and the anchor is the tell.
+        // The presenter's name comes last here too, for the reason given above the loop.
         return anchor is null
             ? NotTrusted(
-                $"The certificate chain presented by '{issuer}' does not anchor on a configured trust anchor. "
-                + $"Chain status: {because}",
+                "The presented certificate chain does not anchor on a configured trust anchor. "
+                + $"Chain status: {because} Presented by: '{issuer}'.",
                 null)
             : NotTrusted(
-                $"The certificate chain presented by '{issuer}' anchors on a configured trust anchor but "
-                + $"cannot be relied on. {because}",
+                "The presented certificate chain anchors on a configured trust anchor but cannot be relied on. "
+                + $"{because} Presented by: '{issuer}'.",
                 anchor) with { CertificateRevocation = revocation };
     }
 
