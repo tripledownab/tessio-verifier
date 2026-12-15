@@ -37,18 +37,11 @@ internal sealed record MsoRevocationListToken(
 
     // SPEC: EAA-6.2.10.1-08 permits "'ES256' (ECDSA with curve NIST P-256 and SHA-256)", ES384 with P-384,
     // ES512 with P-521, and the brainpool ESB256, ESB384 and ESB512. Each algorithm is held to the curve the
-    // requirement names, because the platform verifies an ES256 signature over any curve's key. The platform's
-    // COSE implementation does not know the ESB identifiers, so a list declaring one is refused rather than
-    // accepted unread. EAA-6.2.10.1-08 names algorithms, not COSE numbers. ESP256 (-9, RFC 9864) is the same
-    // "ECDSA with curve NIST P-256 and SHA-256" under the identifier that fixes its curve, and HAIP 1.0 section 7
-    // has a verifier validate status information with -7 or -9.
-    private static readonly Dictionary<int, string> CurveOfAlgorithm = new()
-    {
-        [CoseAlgorithms.Es256] = "1.2.840.10045.3.1.7", // NIST P-256
-        [CoseAlgorithms.Esp256] = "1.2.840.10045.3.1.7", // NIST P-256
-        [CoseAlgorithms.Es384] = "1.3.132.0.34", // NIST P-384
-        [CoseAlgorithms.Es512] = "1.3.132.0.35", // NIST P-521
-    };
+    // requirement names (CoseSignerCurve), because the platform verifies an ES256 signature over any curve's key.
+    // The platform's COSE implementation does not know the ESB identifiers, so a list declaring one is refused
+    // rather than accepted unread. EAA-6.2.10.1-08 names algorithms, not COSE numbers. ESP256 (-9, RFC 9864) is the
+    // same "ECDSA with curve NIST P-256 and SHA-256" under the identifier that fixes its curve. HAIP 1.0 section
+    // 7 has a verifier validate status information with -7 or -9.
 
     // SPEC: draft-ietf-oauth-status-list-20 section 5.2, the type is the media type "or the registered CoAP
     // Content-Format ID", which the IANA CoAP Content-Formats registry gives as 279 for
@@ -96,7 +89,7 @@ internal sealed record MsoRevocationListToken(
             ?? throw new InvalidListException($"The MSO revocation list is not a well-formed COSE_Sign1 CWT: {problem}");
         var expectedType = TypeOf(kind);
 
-        if (CoseSign1Verification.Algorithm(message) is not { } alg || !CurveOfAlgorithm.TryGetValue(alg, out var curve))
+        if (CoseSign1Verification.Algorithm(message) is not { } alg || !CoseSignerCurve.TryGet(alg, out var curve))
         {
             throw new InvalidListException("The MSO revocation list's algorithm is not one of ES256, ES384, ES512 or ESP256.");
         }

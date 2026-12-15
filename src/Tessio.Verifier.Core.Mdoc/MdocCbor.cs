@@ -110,6 +110,48 @@ internal static class MdocCbor
         return text.ToString();
     }
 
+    /// <summary>
+    /// A tdate, the one reader of it, for the MSO's validity dates and a VICAL's.
+    /// </summary>
+    /// <remarks>
+    /// SPEC: ISO/IEC 18013-5 has tdate as #6.0(tstr). Clause 7.1 has the text be an RFC 3339 date-time. Strict, the tag
+    /// must be 0 and the text must be RFC 3339 with its offset. Lenient, as the MSO reader has always been, any tag is
+    /// skipped and any date the platform parses is read. Either way a date without an offset is read as UTC, never in
+    /// the host's time zone, so a verdict cannot depend on where it runs.
+    /// </remarks>
+    /// <exception cref="FormatException">The text is not a date-time. Under <paramref name="strict"/>, also when it is not RFC 3339.</exception>
+    /// <exception cref="InvalidOperationException">Under <paramref name="strict"/>, a tag other than 0.</exception>
+    internal static DateTimeOffset ReadTDate(CborReader reader, bool strict = false)
+    {
+        if (reader.PeekState() == CborReaderState.Tag)
+        {
+            if (reader.ReadTag() != CborTag.DateTimeString && strict)
+            {
+                throw new InvalidOperationException("A tdate is tagged with a tag other than 0.");
+            }
+        }
+        else if (strict)
+        {
+            throw new InvalidOperationException("A tdate is not tagged 0.");
+        }
+
+        var text = ReadText(reader);
+        if (strict && !Rfc3339DateTime.IsMatch(text))
+        {
+            throw new FormatException($"The tdate '{text}' is not an RFC 3339 date-time with an offset.");
+        }
+
+        return DateTimeOffset.Parse(
+            text,
+            System.Globalization.CultureInfo.InvariantCulture,
+            System.Globalization.DateTimeStyles.AssumeUniversal);
+    }
+
+    // RFC 3339 section 5.6, date-time: full-date "T" full-time, with time-offset "Z" or a numeric offset.
+    private static readonly System.Text.RegularExpressions.Regex Rfc3339DateTime = new(
+        @"^[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt][0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?([Zz]|[+-][0-9]{2}:[0-9]{2})$",
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
     private static string Decode(ReadOnlySpan<byte> utf8)
     {
         try
