@@ -17,19 +17,20 @@ oid4vp-1final-verifier-haip-test-plan
 So certification means the **High Assurance Interoperability Profile**, which is stricter than
 OpenID4VP 1.0 alone.
 
-Read from the suite's source at release 5.3.5 (`VP1FinalVerifierTestPlanHaip` and its variant enums). Check
-again against a newer suite: this table changes with it.
+Read from the suite's source at release 5.3.5 (`VP1FinalVerifierTestPlanHaip` and its variant enums), then
+checked by asking that suite to create each plan. Check again against a newer suite: this table changes with
+it.
 
 | Variant | Value | |
 |---|---|---|
 | `VPProfile` | `haip` | fixed |
 | `client_id_prefix` | `x509_hash` | fixed |
 | `request_method` | `request_uri_signed` | fixed |
-| `response_mode` | `direct_post.jwt` or `direct_post` | the recorded runs use `direct_post.jwt` |
+| `response_mode` | `direct_post.jwt` | **only value with modules**: the suite refuses a HAIP plan with `direct_post` |
 | `credential_format` | `sd_jwt_vc` or `iso_mdl` | your choice |
 
-The credential format becomes part of the certification profile name: **SD-JWT VC and mdoc are separate
-certifications**. So does the response mode. Start with `sd_jwt_vc`.
+So the only real choice is the credential format. It becomes part of the certification profile
+name: **SD-JWT VC and mdoc are separate certifications**. Start with `sd_jwt_vc`.
 
 The suite's variant names are not the wire format identifiers. `sd_jwt_vc` means
 `Request:CredentialFormat = "dc+sd-jwt"` here, and `iso_mdl` means `"mso_mdoc"`.
@@ -222,27 +223,37 @@ python3 run-plan.py --clone-plan <existing-plan-id>
 # artifacts certification needs. Slower, because each module waits to finish.
 python3 run-plan.py --clone-plan <existing-plan-id> --evidence
 
-# Release: the regression run, plus the stamp that lets a tag publish. Both variants need one.
+# Release: the regression run, plus the stamp that lets a tag publish. Every setup needs one.
 python3 run-plan.py --clone-plan <existing-plan-id> --record ../../conformance-record.json
+
+# Another plan or setup with the same configuration: the general OpenID4VP plan with plain direct_post,
+# which HAIP excludes. That plan fixes no variant, so each is named.
+python3 run-plan.py --clone-plan <existing-plan-id> --plan-name oid4vp-1final-verifier-test-plan \
+  --set-variant vp_profile=plain_vp --set-variant client_id_prefix=x509_hash \
+  --set-variant request_method=request_uri_signed --set-variant response_mode=direct_post
 ```
 
 `--clone-plan` copies an existing plan's configuration, which is where the harness CA and the credential
 signing key already live, so a fresh plan needs no new key material. Use `--plan` to run one that
 exists. `--harness` moves off the default `https://localhost:5099`.
 
-`--record` is what makes a release possible. It writes the run's `credential_format` variant, the git
-tree of `src/` and the plan id into `conformance-record.json`, and `release.yml` refuses to publish a
-tag whose `src` tree is not listed there. It writes only after the run passes, and only against a harness
+`--record` is what makes a release possible. It writes the run under its plan and variant, with the git
+tree of `src/` and the plan id, into `conformance-record.json`. It refuses, before making a plan, a
+setup that `tools/conformance_setups.py` does not list, so a run of one plan cannot stand in for another's.
+`release.yml` refuses to publish a tag whose `src` tree
+is not recorded for every listed setup. It writes only after the run passes and only against a harness
 started with `serve-export.sh`, which exports `HEAD` into a fresh directory, verifies the export file by
 file against `HEAD`, builds it isolated from the machine, and stamps the exported commit. So the source
-that ran is `HEAD:src`, whatever state the working tree is in. Both variants must be recorded, so run it twice, stopping the harness and swapping
-`appsettings.Local.json` in between. See `RELEASING.md` step 2.
+that ran is `HEAD:src`, whatever state the working tree is in. Run it once per setup, stopping the harness and swapping
+`appsettings.Local.json` in between: the general plan needs `Request:ResponseMode` `"DirectPost"`. See `RELEASING.md` step 2.
 
 ### What the script checks before it creates anything
 
 It used to clone a plan first, so a harness that was not running left an orphan plan in the suite and
-then died on a traceback naming neither end. Now it clones only after all of these hold, and each one
-that fails says what to do.
+then died on a traceback naming neither end. Now it clones only after all of these hold. Each one that
+fails says what to do. Once a clone exists, its own modules and, with `--record`, its stored setup are
+checked again before any module runs. A refusal there leaves that plan in the suite, though on the current
+suite a correct run never meets one.
 
 | Check | Catches |
 |---|---|
@@ -254,6 +265,7 @@ that fails says what to do.
 | the plan's `credential_format` and `response_mode` match the harness's | a harness configured for the other plan. The two ends spell both differently, so `HARNESS_FORMAT` and `HARNESS_RESPONSE_MODE` map them, and a value missing from a map stops the run |
 | the plan's alias is in the harness's authorization endpoint | a harness pointed at the other plan's alias |
 | on a regression run, the harness's stamped `src/` tree equals the one on disk here | a stale harness of the SAME variant: built before your last change, in another checkout, or from edits since reverted through git |
+| with `--record`, the plan and its variant are a setup `tools/conformance_setups.py` lists | a run of one plan or setup filed where the release gate reads another's |
 | with `--record`, the harness was built by `serve-export.sh` from a clean export of `HEAD` | a recording from a working-tree build, whose bytes git's view of the source cannot vouch for |
 
 The stamp row is the one that matters most, because that harness passes every other check and answers
@@ -353,7 +365,7 @@ plan first and fix anything red before paying. See <https://openid.net/certifica
 | `Suite:AuthorizationEndpoint` | The suite's mock wallet endpoint, from the test plan. |
 | `Suite:Issuer` | The suite's credential issuer, which we must trust. |
 | `Request:CredentialFormat` | `dc+sd-jwt` or `mso_mdoc`. Match the plan variant. |
-| `Request:ResponseMode` | `DirectPostJwt`. The HAIP plan offers no other value. |
+| `Request:ResponseMode` | `DirectPostJwt` for the HAIP plan, which offers no other value. `DirectPost` for the general plan. |
 | `Request:Claim` | Single claim to request. The suite requires DCQL to name exactly one credential. It must be a claim the suite's credential actually carries: `family_name` for `sd_jwt_vc`, `age_over_18` for `iso_mdl`. |
 | `Request:ExpectedVct` | `urn:eudi:pid:1` for the suite's SD-JWT VC credential. |
 

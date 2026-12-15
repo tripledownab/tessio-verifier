@@ -31,6 +31,7 @@ import urllib.request
 
 # The release gate's own answer to "is this suite current", so recorder and gate cannot disagree.
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
+import conformance_setups  # noqa: E402
 import oidf_suite  # noqa: E402
 
 # The two ends name the same variant differently. A suite plan's credential_format is sd_jwt_vc or
@@ -104,6 +105,8 @@ EXPECTED_CODE = {
 TRUST_CODES = ("issuer_untrusted", "issuer_trust_unresolvable", "issuer_key_unresolvable", "trust_list_expired",
                "trust_anchor_refused")
 
+# What the HAIP plan fixes for every module. Sent when a module of that plan starts. The general plan fixes
+# none of these, so its plan variant names them all (--set-variant) and nothing is sent per module.
 MODULE_VARIANT = {"client_id_prefix": "x509_hash", "request_method": "request_uri_signed", "vp_profile": "haip"}
 
 # Both ends are deliberately self-signed. The suite generates its own certificate and the harness signs
@@ -252,8 +255,19 @@ def preflight(args):
     running left a plan behind in the suite, then died on a traceback naming neither end. Each check
     below names a way a run fails, or passes, for a reason that is not the code under test."""
     plan = fetch_source_plan(args)
+    if args.plan_name or args.set_variant:
+        overrides = dict(pair.split("=", 1) for pair in args.set_variant)
+        plan = plan | {"planName": args.plan_name or plan["planName"],
+                       "variant": (plan.get("variant") or {}) | overrides}
 
-    # The plan lists its modules before it is cloned, so an unknown one is refused while nothing exists.
+    if args.record:
+        # Both refusals before a plan is made. A clone's version is the running suite's, so only a plan run
+        # as it is needs its version checked here.
+        refuse_unrequired_setup(plan)
+        require_current_suite(args.suite, True, None if args.clone_plan else plan)
+
+    # The plan lists its modules before it is cloned, so an unknown one is refused while nothing exists. A
+    # clone into another plan lists its own modules, so main checks those again once it exists.
     unknown = [m["testModule"] for m in plan["modules"] if m["testModule"] not in EXPECTED]
     if unknown:
         sys.exit(f"unknown module(s), add them to EXPECTED before trusting a result: {', '.join(unknown)}")
@@ -325,7 +339,9 @@ def preflight(args):
 
 def resolve_plan(suite, plan, clone_from, source):
     """The plan to run. Cloning copies an existing plan's config, which is where the harness CA and the
-    credential signing key live, so a fresh plan needs no key material handling here."""
+    credential signing key live, so a fresh plan needs no key material handling here. With --plan-name or
+    --set-variant, the preflight has already put them on source: the clone is that plan and setup with the
+    same config."""
     if plan:
         return plan, source
 
@@ -334,13 +350,14 @@ def resolve_plan(suite, plan, clone_from, source):
                         method="POST", body=json.dumps(source["config"]), content_type="application/json")
     if status not in (200, 201):
         raise RuntimeError(f"cloning plan {clone_from} returned {status}: {text[:200]}")
-    created = json.loads(text)
-    print(f"created plan {created['id']} from {clone_from}")
-    # The create response carries the modules but neither the description nor the variant, so keep the
-    # source's. The variant is what --record keys on, and it was sent in the query string above, so
-    # copying it here describes the created plan rather than guessing at it.
-    return created["id"], created | {"description": source.get("description"),
-                                     "variant": source.get("variant")}
+    plan_id = json.loads(text)["id"]
+    print(f"created plan {plan_id} from {clone_from}")
+    # The create response lacks the variant and the suite version that made the plan. --record needs both,
+    # so read the plan back as the suite stored it.
+    status, text = http(f"{suite}/api/plan/{plan_id}", timeout=30)
+    if status != 200:
+        raise RuntimeError(f"reading created plan {plan_id} returned {status}: {text[:200]}")
+    return plan_id, json.loads(text)
 
 
 def screenshot(chrome, url, path):
@@ -375,9 +392,10 @@ def await_finish(suite, test_id, attempts=20, delay=10):
 
 
 def run_module(args, module):
+    haip = args.plan_name == conformance_setups.HAIP_PLAN
+    fixed = f"&variant={urllib.parse.quote(json.dumps(MODULE_VARIANT))}" if haip else ""
     test_id = json.loads(http(
-        f"{args.suite}/api/runner?test={module}&plan={args.plan_id}"
-        f"&variant={urllib.parse.quote(json.dumps(MODULE_VARIANT))}", method="POST")[1])["id"]
+        f"{args.suite}/api/runner?test={module}&plan={args.plan_id}{fixed}", method="POST")[1])["id"]
     time.sleep(1)
 
     # The two values scraped from HTML, both from the start page. The authorization URI is not on the
@@ -500,18 +518,19 @@ def suite_version(suite):
 
 def require_current_suite(suite, recording, plan):
     """Stop before any module when a recording would be made on a suite older than the newest release. Stop
-    too when its plan was made by another suite version. A regression run on an old suite or plan is allowed and says so,
-    because it can still show a defect.
+    too when its plan was made by another suite version. A regression run on an old suite or plan is allowed
+    and says so, because it can still show a defect.
 
-    The plan matters as much as the suite: the suite stores a plan's module list when the plan is created and
-    never updates it, so an old plan run on a new suite runs the old modules. The plan carries the suite version
-    that made it. A recording needs that to be the running suite's."""
+    The preflight asks before a plan is made, without the plan when it will be cloned. main asks again of the
+    plan the suite stored. The plan matters as much as the suite: the suite stores a plan's module list when
+    the plan is created and never updates it, so an old plan run on a new suite runs the old modules. The plan
+    carries the suite version that made it. A recording needs that to be the running suite's."""
     running = suite_version(suite)
     try:
         reason = oidf_suite.behind(running["version"], oidf_suite.newest_release())
     except oidf_suite.SuiteVersionUnknown as e:
         reason = f"its currency is unknown ({e})"
-    if not reason and plan.get("version") != running["version"]:
+    if not reason and plan is not None and plan.get("version") != running["version"]:
         reason = (f"the plan was made by suite {plan.get('version')}, not the running {running['version']}, so it "
                   "holds that suite's modules. Use --clone-plan to make it afresh")
     if reason and recording:
@@ -521,8 +540,18 @@ def require_current_suite(suite, recording, plan):
     return running
 
 
+def refuse_unrequired_setup(plan):
+    """The plan's record key. Exits when the release gate does not require that setup. The preflight asks
+    before a plan is made. main asks again of the plan the suite stored, before any module runs."""
+    setup = conformance_setups.key(plan["planName"], plan.get("variant"))
+    if setup not in conformance_setups.REQUIRED_KEYS:
+        sys.exit(f"Not recording: {setup} is not a setup the release gate requires (conformance_setups.py).")
+    return setup
+
+
 def record_run(path, plan_id, plan, module_count, tested_tree, suite):
-    """Stamp a passing run into the release gate's record, keyed by credential format.
+    """Stamp a passing run into the release gate's record, keyed by its plan and variant
+    (conformance_setups.py). The preflight has already refused a setup the gate does not require.
 
     Keyed by the git TREE of src/, not by the commit, because the version bump and this record are both
     commits that change nothing a wallet can observe. The tree is the id of the shipped content, so it
@@ -540,9 +569,7 @@ def record_run(path, plan_id, plan, module_count, tested_tree, suite):
     if refusal:
         sys.exit(refusal)
 
-    variant = (plan.get("variant") or {}).get("credential_format")
-    if not variant:
-        sys.exit("this plan declares no credential_format variant, so the run cannot be recorded")
+    setup = refuse_unrequired_setup(plan)
 
     props = pathlib.Path(root, "Directory.Build.props").read_text(encoding="utf-8")
     version = re.search(r"<Version>([^<]+)</Version>", props)
@@ -550,7 +577,10 @@ def record_run(path, plan_id, plan, module_count, tested_tree, suite):
     file = pathlib.Path(path)
     document = json.loads(file.read_text(encoding="utf-8")) if file.exists() else {}
     document["// NOTE"] = RECORD_NOTE
-    document.setdefault("runs", {})[variant] = {
+    # A key the gate no longer requires describes nothing it reads, so it goes rather than mislead.
+    runs = {k: v for k, v in document.get("runs", {}).items() if k in conformance_setups.REQUIRED_KEYS}
+    document["runs"] = runs
+    runs[setup] = {
         "srcTree": head_tree,
         "commit": git(root, "rev-parse", "HEAD"),
         # Informational. The gate does NOT compare it, because a pure version bump ships identical
@@ -563,7 +593,7 @@ def record_run(path, plan_id, plan, module_count, tested_tree, suite):
         "ranAt": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d"),
     }
     file.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
-    print(f"recorded {variant} against src tree {document['runs'][variant]['srcTree'][:12]} in {path}")
+    print(f"recorded {setup} against src tree {head_tree[:12]} in {path}")
 
 
 def main():
@@ -577,15 +607,32 @@ def main():
     parser.add_argument("--evidence-dir", default="/tmp")
     parser.add_argument("--chrome", default="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
     parser.add_argument("--json", help="write the full outcome here")
-    parser.add_argument("--record", help="on a clean run, stamp this variant into the release gate's record")
+    parser.add_argument("--record", help="on a clean run, stamp this plan and variant into the release gate's record")
+    parser.add_argument("--plan-name", help="with --clone-plan, make the clone a plan of this name")
+    parser.add_argument("--set-variant", action="append", default=[], metavar="KEY=VALUE",
+                        help="with --clone-plan, set this variant on the clone; repeat for several")
     args = parser.parse_args()
+    if (args.plan_name or args.set_variant) and not args.clone_plan:
+        sys.exit("--plan-name and --set-variant make a new plan, so they need --clone-plan")
+    malformed = [pair for pair in args.set_variant if not pair.partition("=")[0] or "=" not in pair]
+    if malformed:
+        sys.exit(f"--set-variant takes KEY=VALUE, not {', '.join(malformed)}")
 
     source_plan, harness, tested_tree = preflight(args)
     args.plan_id, plan = resolve_plan(args.suite, args.plan, args.clone_plan, source_plan)
+    args.plan_name = plan["planName"]
+    unknown = [m["testModule"] for m in plan["modules"] if m["testModule"] not in EXPECTED]
+    if unknown:
+        sys.exit(f"plan {args.plan_id} has unknown module(s), add them to EXPECTED before trusting a result: "
+                 f"{', '.join(unknown)}")
+    if args.record:
+        refuse_unrequired_setup(plan)
     suite = require_current_suite(args.suite, bool(args.record), plan)
     modules = [m["testModule"] for m in plan["modules"]]
 
-    print(f"plan {args.plan_id}: {plan.get('description') or plan.get('planName')}")
+    # The description is copied with the config, so a clone into another plan or setup keeps the source's.
+    print(f"plan {args.plan_id}: {plan.get('description')}")
+    print(f"{plan['planName']} {json.dumps(plan.get('variant') or {}, sort_keys=True)}")
     print(f"{len(modules)} modules, harness at {args.harness}\n")
 
     outcomes, failures = [], []
