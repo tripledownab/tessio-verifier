@@ -49,7 +49,27 @@ a fix, minor for additive API. A `contracts-v0` change must be additive (see the
    `System.Security.Cryptography.X509Certificates`, path handling or text formatting deserves it most,
    but it costs one run, so just do it.
 2. Run **both** OIDF conformance plans against the local suite and commit the record
-   (`tools/conformance-harness/README.md` has the setup):
+   (`tools/conformance-harness/README.md` has the setup).
+
+   **First bring the suite to its newest release.** Pull its source and its images, then restart it:
+
+   ```sh
+   git -C <suite checkout> pull --ff-only
+   # in the suite checkout, with the compose file you run it with (the README uses the prebuilt one)
+   docker compose -f docker-compose-prebuilt.yml pull && docker compose -f docker-compose-prebuilt.yml up -d
+   curl -sk https://localhost:8443/api/server      # its version, which the record will carry
+   ```
+
+   Make the plans afresh with `--clone-plan`: the suite stores a plan's modules when the plan is made, so an
+   old plan runs an old suite's modules.
+
+   This is enforced, because a suite months behind its newest release once went unnoticed through many
+   releases. `run-plan.py --record` refuses a plan made by another suite version than the running one, and
+   refuses to record on
+   a suite older than the newest `release-vX.Y.Z` tag of the suite's GitLab project. It writes the suite's
+   version into the record. The release workflow checks it again before publishing, so a record made on a suite
+   since superseded fails there too (`tools/oidf_suite.py` holds the comparison). An old suite lacks modules a
+   newer one has, so passing it says nothing about them.
 
    ```sh
    cd tools/conformance-harness

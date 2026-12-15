@@ -17,18 +17,19 @@ oid4vp-1final-verifier-haip-test-plan
 So certification means the **High Assurance Interoperability Profile**, which is stricter than
 OpenID4VP 1.0 alone.
 
-Queried from the running suite (`/api/plan/available`, 2026-08-10), not read off the source:
+Read from the suite's source at release 5.3.5 (`VP1FinalVerifierTestPlanHaip` and its variant enums). Check
+again against a newer suite: this table changes with it.
 
 | Variant | Value | |
 |---|---|---|
 | `VPProfile` | `haip` | fixed |
 | `client_id_prefix` | `x509_hash` | fixed |
 | `request_method` | `request_uri_signed` | fixed |
-| `response_mode` | `direct_post.jwt` | **only value offered** |
+| `response_mode` | `direct_post.jwt` or `direct_post` | the recorded runs use `direct_post.jwt` |
 | `credential_format` | `sd_jwt_vc` or `iso_mdl` | your choice |
 
-So the only real choice is the credential format, and it becomes part of the certification profile
-name: **SD-JWT VC and mdoc are separate certifications**. Start with `sd_jwt_vc`.
+The credential format becomes part of the certification profile name: **SD-JWT VC and mdoc are separate
+certifications**. So does the response mode. Start with `sd_jwt_vc`.
 
 The suite's variant names are not the wire format identifiers. `sd_jwt_vc` means
 `Request:CredentialFormat = "dc+sd-jwt"` here, and `iso_mdl` means `"mso_mdoc"`.
@@ -247,6 +248,7 @@ that fails says what to do.
 |---|---|
 | the suite serves the plan with 200 | the suite down, including its server stopped behind a still-running nginx (502) and its database stopped (a 500 or a read timeout, depending on timing); a mistyped plan id |
 | every module the plan lists is in `EXPECTED` | a module added by the suite, which would otherwise be assumed to pass |
+| with `--record`, the suite's `/api/server` version is not older than the newest `release-vX.Y.Z` tag on GitLab | a recording on a suite that lacks modules added since. A regression run on an older suite only warns. The release gate checks the recorded version again at tag time (`tools/oidf_suite.py`) |
 | Chrome exists, with `--evidence` | a run that would fail at its first screenshot |
 | `{harness}/config` answers with the harness's settings | nothing on the port, something else on it, or a harness built before `/config` existed |
 | the plan's `credential_format` and `response_mode` match the harness's | a harness configured for the other plan. The two ends spell both differently, so `HARNESS_FORMAT` and `HARNESS_RESPONSE_MODE` map them, and a value missing from a map stops the run |
@@ -326,9 +328,10 @@ The script never publishes a plan. Publishing exposes the run and belongs with t
 
 ### The negative tests are the point
 
-Eight of the twelve modules are negative: invalid session transcript, invalid key-binding JWT
-signature, invalid credential signature, tampered `sd_hash`, wrong KB-JWT nonce, wrong KB-JWT audience,
-`iat` in the past, `iat` in the future. **Rejecting is the pass.**
+Most modules are negative: an invalid session transcript, an invalid key-binding JWT signature, an invalid
+credential signature, a tampered `sd_hash`, a wrong KB-JWT nonce or audience, an `iat` in the past or the
+future, a `vct` nobody asked for, a revoked credential and one on an identifier list. `EXPECTED` in
+`run-plan.py` is the list that counts. **Rejecting is the pass.**
 
 That is why `/evidence/{sessionId}` exists rather than reusing the library's built-in status page. The
 built-in page prints "Verification failed" without the reason, which cannot distinguish "rejected the
