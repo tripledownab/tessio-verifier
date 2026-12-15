@@ -7,7 +7,7 @@
 #
 # ONLY WHEN A PACKAGE CHANGED. The regeneration also rewrites the version ranges this repository's own
 # projects require of each other, which move with every release and resolve nothing. Committing only those
-# would move the src tree, and the release gate would then want both conformance plans run again, for no
+# would move the src tree, and the release gate would then want every conformance setup run again, for no
 # package change at all. So tools/check-lock-files.py decides: if it finds no package difference, the
 # workflow discards the regeneration and commits nothing. An update that touches only tests/ never does.
 #

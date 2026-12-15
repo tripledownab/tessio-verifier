@@ -23,9 +23,12 @@ DEPENDENCIES ARE INSIDE THAT TREE, as the resolved graph. Every project under `s
 file, `packages.lock.json`, beside its `.csproj`, so the tree covers the package versions each project
 resolves, transitive ones included. CI, release and the harness build restore in locked mode, so a
 dependency change that did not regenerate the lock files fails there, and regenerating them moves the
-tree, which this gate then refuses until both plans are re-run. `lock_files_missing` refuses a release
+tree, which this gate then refuses until every setup is run again. `lock_files_missing` refuses a release
 where a `src/` project commits no lock file, or commits it as a symlink, whose target the tree does
 not hold.
+
+EVERY DECIDED SETUP. A run is filed under its plan and variant. The gate requires each setup in
+conformance_setups.py, one list that the recorder reads too.
 
 THE SUITE MUST BE CURRENT. Each run records the suite's version. The gate refuses a run made on a suite
 older than the newest release the OpenID Foundation has published (oidf_suite.py). A record made weeks
@@ -40,7 +43,7 @@ the compile. Lock files pin packages, not source. Like the rest of this gate it 
 accidents, not deliberate edits: a build file outside `src/` can still move the lock file elsewhere
 (`NuGetLockFilePath`), or change a dependency's metadata, such as `PrivateAssets`, which alters the
 packed dependency list without changing resolution. It answers one question only: has this exact
-shipped source passed both plans.
+shipped source passed every required setup.
 """
 
 import json
@@ -48,12 +51,8 @@ import pathlib
 import subprocess
 import sys
 
+import conformance_setups
 import oidf_suite
-
-# Both formats, because HAIP certifies them separately and a verifier that passes one can fail the
-# other: they share almost no verification code below the request. The key is the plan's
-# `credential_format` variant, which is what the suite itself calls them.
-REQUIRED_VARIANTS = ("sd_jwt_vc", "iso_mdl")
 
 RECORD_PATH = "conformance-record.json"
 
@@ -116,34 +115,35 @@ def main():
         sys.exit(f"Cannot tell whether the recorded suite is current: {e}. The gate does not guess.")
 
     problems = []
-    for variant in REQUIRED_VARIANTS:
-        run = runs.get(variant)
+    for setup in conformance_setups.REQUIRED_KEYS:
+        run = runs.get(setup)
         if run is None:
-            problems.append(f"{variant}: no run recorded")
+            problems.append(f"{setup}: no run recorded")
             continue
         if run.get("srcTree") != expected:
             problems.append(
-                f"{variant}: recorded against src tree {run.get('srcTree', '(absent)')[:12]} "
+                f"{setup}: recorded against src tree {run.get('srcTree', '(absent)')[:12]} "
                 f"from {run.get('commit', '(absent)')[:12]}, but this release ships {expected[:12]}")
         suite = run.get("suite").get("version") if isinstance(run.get("suite"), dict) else None
         if suite is None:
-            problems.append(f"{variant}: the record does not say which suite version ran")
+            problems.append(f"{setup}: the record does not say which suite version ran")
             continue
         try:
             if reason := oidf_suite.behind(suite, newest):
-                problems.append(f"{variant}: {reason}")
+                problems.append(f"{setup}: {reason}")
         except oidf_suite.SuiteVersionUnknown as e:
-            problems.append(f"{variant}: {e}")
+            problems.append(f"{setup}: {e}")
 
     if problems:
         print(f"Shipped source is src tree {expected[:12]}, and the conformance record does not cover it:")
         for problem in problems:
             print(f"  {problem}")
-        sys.exit("Bring the suite to its newest release, re-run both plans and commit the record. "
+        sys.exit("Bring the suite to its newest release, run every setup again and commit the record. "
                  "See RELEASING.md step 2.")
 
-    print(f"Conformance record covers src tree {expected[:12]} on suite "
-          + ", ".join(f"{v} {runs[v]['suite']['version']} plan {runs[v].get('planId', '?')}" for v in REQUIRED_VARIANTS))
+    print(f"Conformance record covers src tree {expected[:12]}:")
+    for setup in conformance_setups.REQUIRED_KEYS:
+        print(f"  {setup}: suite {runs[setup]['suite']['version']}, plan {runs[setup].get('planId', '?')}")
 
 
 if __name__ == "__main__":

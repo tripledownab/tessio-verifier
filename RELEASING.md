@@ -48,8 +48,10 @@ a fix, minor for additive API. A `contracts-v0` change must be additive (see the
    refuse it on Windows, and the Ubuntu leg passes either way. Anything touching
    `System.Security.Cryptography.X509Certificates`, path handling or text formatting deserves it most,
    but it costs one run, so just do it.
-2. Run **both** OIDF conformance plans against the local suite and commit the record
-   (`tools/conformance-harness/README.md` has the setup).
+2. Run **every** OIDF conformance setup against the local suite and commit the record
+   (`tools/conformance-harness/README.md` has the setup). `tools/conformance_setups.py` lists them: the
+   HAIP plan in both credential formats plus the general OpenID4VP plan in both formats with plain
+   `direct_post`, which HAIP excludes. The recorder and the release gate both read that list.
 
    **First bring the suite to its newest release.** Pull its source and its images, then restart it:
 
@@ -88,7 +90,28 @@ a fix, minor for additive API. A `contracts-v0` change must be additive (see the
    sh serve-export.sh <your keys>/appsettings.Local.oidf-mdoc.json &
    python3 run-plan.py --clone-plan <iso_mdl plan> --harness https://localhost:5100 \
      --record ../../conformance-record.json
+
+   # The general plan, once per format, from the same HAIP plan and a harness on
+   # Request:ResponseMode "DirectPost". Stop the harness between runs as above.
+   sh serve-export.sh <your keys>/appsettings.Local.oidf-sdjwt-directpost.json &
+   python3 run-plan.py --clone-plan <sd_jwt_vc plan> --harness https://localhost:5100 \
+     --plan-name oid4vp-1final-verifier-test-plan --set-variant vp_profile=plain_vp \
+     --set-variant client_id_prefix=x509_hash --set-variant request_method=request_uri_signed \
+     --set-variant response_mode=direct_post \
+     --record ../../conformance-record.json
+   sh serve-export.sh <your keys>/appsettings.Local.oidf-mdoc-directpost.json &
+   python3 run-plan.py --clone-plan <iso_mdl plan> --harness https://localhost:5100 \
+     --plan-name oid4vp-1final-verifier-test-plan --set-variant vp_profile=plain_vp \
+     --set-variant client_id_prefix=x509_hash --set-variant request_method=request_uri_signed \
+     --set-variant response_mode=direct_post \
+     --record ../../conformance-record.json
    ```
+
+   **What the suite cannot test.** Its verifier tests send the response by `direct_post` or
+   `direct_post.jwt` only (`VP1FinalVerifierResponseMode` at release 5.3.5), so nothing here exercises
+   the Digital Credentials API. For mdoc, its mock wallet issues an mDL, a Photo ID or an EU PID and no
+   other document type, so the age verification doctype is not tested here either. Test those another way
+   before a release that changes them.
 
    `--record` writes only after the run passes, and only against a harness `serve-export.sh` built
    from an export of `HEAD` it verified file by file and compiled isolated from the machine, so the
@@ -97,7 +120,7 @@ a fix, minor for additive API. A `contracts-v0` change must be additive (see the
    tag's and refuses to publish when they differ, which makes a skipped run a build failure rather
    than an oversight.
 
-   **If you get the sequence wrong, the script stops before it creates anything.** It reads the
+   **If you get the sequence wrong, the script stops before it creates anything**, apart from the checks of a fresh clone that the harness README lists. It reads the
    RUNNING harness's settings from `/config` and compares them with the plan, and the `src/` tree the
    harness ran with `HEAD:src` for a recording, or with the tree on disk for a regression run. A stale harness is caught by name,
    whether it is the other variant or the same variant built before your last change, in another
@@ -109,7 +132,7 @@ a fix, minor for additive API. A `contracts-v0` change must be additive (see the
    from a change's subject line. A package name does not bound what the modules exercise: every
    positive module depends on the issuer's certificate resolving to a trusted anchor, so a change
    filed under trust is on the tested path. Neither does "dependency bumps only", because a JWT or
-   CBOR library sits directly under the verification code. Run both plans, every time.
+   CBOR library sits directly under the verification code. Run every setup, every time.
 
    A dependency bump is inside what the gate compares. Each `src/` project commits its
    `packages.lock.json`, so a bump moves the `src` tree, and release restores in locked mode, so a
