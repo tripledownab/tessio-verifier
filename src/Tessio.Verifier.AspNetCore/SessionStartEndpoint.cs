@@ -50,8 +50,10 @@ internal static class SessionStartEndpoint
 
         // Offered in Live mode only: the other modes answer the start page's own session themselves, and
         // nothing would answer a same-device one.
+        // AbsoluteUri, not ToString: ToString decodes characters such as the braces of a dcql_query carried in the
+        // query string. The decoded address is one a strict server refuses.
         var page = HostedPages.Start(session.SessionId, publicPrefix, options.Mode,
-            session.Request.AuthorizationRequestUri.ToString(),
+            session.Request.AuthorizationRequestUri.AbsoluteUri,
             offerSameDevice: options.Mode == VerifierMode.Live && store is ISameDeviceSessionStore);
         await HostedPageResponses.WritePageAsync(http, page).ConfigureAwait(false);
     }

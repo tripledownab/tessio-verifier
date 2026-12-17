@@ -88,7 +88,8 @@ internal static class SameDeviceEndpoints
         // no-store: the body opens a wallet with this session's request, and so carries its state.
         http.Response.Headers.CacheControl = "no-store";
         await http.Response.WriteAsJsonAsync(
-            new SameDeviceRequestCreated(session.Request.AuthorizationRequestUri.ToString()),
+            // AbsoluteUri keeps the query percent-encoded, as the start page does.
+            new SameDeviceRequestCreated(session.Request.AuthorizationRequestUri.AbsoluteUri),
             serializerOptions, http.RequestAborted).ConfigureAwait(false);
     }
 
