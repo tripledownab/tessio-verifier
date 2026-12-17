@@ -41,15 +41,27 @@ var localPort = builder.Configuration.GetValue<int?>("LocalPort")
 builder.WebHost.ConfigureKestrel(kestrel =>
     kestrel.ListenAnyIP(localPort, listen => listen.UseHttps(signing.TlsCertificate())));
 
-var settings = HarnessSettings.Load(builder.Configuration) with
+var loaded = HarnessSettings.Load(builder.Configuration);
+var settings = loaded with
 {
-    ClientId = ClientIdentifier.X509Hash(signing.Leaf),
+    // The AV Profile names the verifier by redirect_uri followed by the response_uri, which the library's start
+    // endpoint mints from the scheme and authority the middleware below sets and the /verify/callback route. A signed request names the
+    // certificate the wallet checks the request object against.
+    ClientId = loaded.RequestProfile == RequestProfile.Av
+        ? $"redirect_uri:{loaded.PublicBaseUri.Scheme}://{loaded.PublicBaseUri.Authority}/verify/callback"
+        : ClientIdentifier.X509Hash(signing.Leaf),
     RequestObjectTrustAnchorPem = signing.AuthorityPem,
 };
 
 builder.Services.AddSingleton(settings);
 
-builder.Services.AddSingleton<IPresentationRequestBuilder>(new SignedPresentationRequestBuilder(
+builder.Services.AddSingleton<IPresentationRequestBuilder>(settings.RequestProfile == RequestProfile.Av
+    ? new AvRequestAdapter(new AvPresentationRequestBuilder(new AvPresentationRequestBuilderOptions
+    {
+        // As for the signed request: the wallet-facing URI goes to the suite's mock wallet.
+        AuthorizationEndpoint = settings.AuthorizationEndpoint,
+    }))
+    : new SignedPresentationRequestBuilder(
     new PresentationRequestBuilderOptions
     {
         SigningCredentials = new SigningCredentials(
@@ -189,6 +201,8 @@ app.MapGet("/config", (HarnessSettings s) => Results.Json(new
     credentialFormat = s.CredentialFormat,
     requestedClaim = s.RequestedClaim,
     responseMode = s.ResponseMode.ToString(),
+    clientIdPrefix = s.RequestProfile == RequestProfile.Av ? "redirect_uri" : "x509_hash",
+    requestMethod = s.RequestProfile == RequestProfile.Av ? "url_query" : "request_uri_signed",
     authorizationEndpoint = s.AuthorizationEndpoint,
     srcTree = BuildStamp("SrcTree"),
     exportOf,

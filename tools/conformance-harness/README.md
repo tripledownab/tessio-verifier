@@ -231,6 +231,13 @@ python3 run-plan.py --clone-plan <existing-plan-id> --record ../../conformance-r
 python3 run-plan.py --clone-plan <existing-plan-id> --plan-name oid4vp-1final-verifier-test-plan \
   --set-variant vp_profile=plain_vp --set-variant client_id_prefix=x509_hash \
   --set-variant request_method=request_uri_signed --set-variant response_mode=direct_post
+
+# The EU Age Verification request shape: redirect_uri client id, plain query parameters, direct_post. The
+# harness serves it with Request:Profile "Av". mdoc only, with the suite's mDL standing in for the age
+# verification document type its mock wallet does not issue.
+python3 run-plan.py --clone-plan <existing-mdoc-plan-id> --plan-name oid4vp-1final-verifier-test-plan \
+  --set-variant vp_profile=plain_vp --set-variant client_id_prefix=redirect_uri \
+  --set-variant request_method=url_query --set-variant response_mode=direct_post
 ```
 
 `--clone-plan` copies an existing plan's configuration, which is where the harness CA and the credential
@@ -245,7 +252,8 @@ is not recorded for every listed setup. It writes only after the run passes and 
 started with `serve-export.sh`, which exports `HEAD` into a fresh directory, verifies the export file by
 file against `HEAD`, builds it isolated from the machine, and stamps the exported commit. So the source
 that ran is `HEAD:src`, whatever state the working tree is in. Run it once per setup, stopping the harness and swapping
-`appsettings.Local.json` in between: the general plan needs `Request:ResponseMode` `"DirectPost"`. See `RELEASING.md` step 2.
+`appsettings.Local.json` in between: the general plan needs `Request:ResponseMode` `"DirectPost"`. The Age
+Verification setup also needs `Request:Profile` `"Av"`. See `RELEASING.md` step 2.
 
 ### What the script checks before it creates anything
 
@@ -263,6 +271,7 @@ suite a correct run never meets one.
 | Chrome exists, with `--evidence` | a run that would fail at its first screenshot |
 | `{harness}/config` answers with the harness's settings | nothing on the port, something else on it, or a harness built before `/config` existed |
 | the plan's `credential_format` and `response_mode` match the harness's | a harness configured for the other plan. The two ends spell both differently, so `HARNESS_FORMAT` and `HARNESS_RESPONSE_MODE` map them, and a value missing from a map stops the run |
+| the plan's `client_id_prefix` and `request_method` match the request the harness serves | a signed-request harness run against the Age Verification setup or the reverse. The HAIP plan fixes both per module, so they are read from its module variant |
 | the plan's alias is in the harness's authorization endpoint | a harness pointed at the other plan's alias |
 | on a regression run, the harness's stamped `src/` tree equals the one on disk here | a stale harness of the SAME variant: built before your last change, in another checkout, or from edits since reverted through git |
 | with `--record`, the plan and its variant are a setup `tools/conformance_setups.py` lists | a run of one plan or setup filed where the release gate reads another's |
@@ -366,6 +375,7 @@ plan first and fix anything red before paying. See <https://openid.net/certifica
 | `Suite:Issuer` | The suite's credential issuer, which we must trust. |
 | `Request:CredentialFormat` | `dc+sd-jwt` or `mso_mdoc`. Match the plan variant. |
 | `Request:ResponseMode` | `DirectPostJwt` for the HAIP plan, which offers no other value. `DirectPost` for the general plan. |
+| `Request:Profile` | `Signed` (the default) for a signed request object fetched by reference. `Av` for the EU Age Verification request in plain query parameters, which needs `DirectPost`. |
 | `Request:Claim` | Single claim to request. The suite requires DCQL to name exactly one credential. It must be a claim the suite's credential actually carries: `family_name` for `sd_jwt_vc`, `age_over_18` for `iso_mdl`. |
 | `Request:ExpectedVct` | `urn:eudi:pid:1` for the suite's SD-JWT VC credential. |
 

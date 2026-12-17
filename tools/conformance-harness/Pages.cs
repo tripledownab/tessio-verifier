@@ -87,6 +87,20 @@ internal static class Pages
               """
             : $"<p>Trust anchors configured: <code>{s.TrustAnchors.Count}</code></p>";
 
+        // The AV Profile request is unsigned, so the plan has no request object to check and nothing to paste.
+        var pasteSection = s.RequestProfile == RequestProfile.Av
+            ? """
+              <h2>Nothing to paste into the suite</h2>
+              <p>This harness serves the EU Age Verification request, which is unsigned, so the plan needs no
+                 request-object trust anchor.</p>
+              """
+            : $"""
+              <h2>Paste this into the suite</h2>
+              <p>The plan's one configuration field is <code>client.request_object_trust_anchor_pem</code>.
+                 It is this certificate. It is stable across restarts.</p>
+              <pre>{Esc(s.RequestObjectTrustAnchorPem)}</pre>
+              """;
+
         return $$"""
             <!doctype html>
             <meta charset="utf-8">
@@ -97,12 +111,10 @@ internal static class Pages
             <a class="start" href="/verify/start">Start a verification</a>
             <p>After the suite responds, open <code>/evidence/{sessionId}</code> for the screenshot artifact.</p>
             {{trustWarning}}
-            <h2>Paste this into the suite</h2>
-            <p>The plan's one configuration field is <code>client.request_object_trust_anchor_pem</code>.
-               It is this certificate, and it is stable across restarts.</p>
-            <pre>{{Esc(s.RequestObjectTrustAnchorPem)}}</pre>
+            {{pasteSection}}
             <h2>Configuration in effect</h2>
             <dl>
+              <dt>Request</dt><dd>{{s.RequestProfile}}</dd>
               <dt>client_id</dt><dd>{{Esc(s.ClientId)}}</dd>
               <dt>Credential format</dt><dd>{{Esc(s.CredentialFormat)}}</dd>
               {{formatRow}}

@@ -11,6 +11,9 @@ both, because a key holding only the credential format let a run of one plan sta
   HAIP certifies the formats separately. They share almost no verification code below the request.
 - The general OpenID4VP plan in both formats with plain `direct_post`, which HAIP excludes. The request is
   signed and fetched by reference as in the HAIP plan. What differs is the response mode and the profile.
+- The general plan in the EU Age Verification request shape: client_id_prefix redirect_uri, plain query
+  parameters, direct_post. mdoc only as the profile is, with the suite's mDL: its mock wallet issues no
+  age verification document type.
 """
 
 import json
@@ -21,9 +24,13 @@ GENERAL_PLAN = "oid4vp-1final-verifier-test-plan"
 _GENERAL = {"vp_profile": "plain_vp", "client_id_prefix": "x509_hash", "request_method": "request_uri_signed",
             "response_mode": "direct_post"}
 
+_AV = {"vp_profile": "plain_vp", "client_id_prefix": "redirect_uri", "request_method": "url_query",
+       "response_mode": "direct_post", "credential_format": "iso_mdl"}
+
 REQUIRED = tuple(
     [(HAIP_PLAN, {"credential_format": f, "response_mode": "direct_post.jwt"}) for f in ("sd_jwt_vc", "iso_mdl")]
-    + [(GENERAL_PLAN, _GENERAL | {"credential_format": f}) for f in ("sd_jwt_vc", "iso_mdl")])
+    + [(GENERAL_PLAN, _GENERAL | {"credential_format": f}) for f in ("sd_jwt_vc", "iso_mdl")]
+    + [(GENERAL_PLAN, _AV)])
 
 
 def key(plan_name, variant):

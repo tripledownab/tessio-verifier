@@ -3,6 +3,16 @@ using Tessio.Verifier.OpenId4Vp;
 
 namespace Tessio.Verifier.ConformanceHarness;
 
+/// <summary>Which request the harness serves, named by the suite variants it answers.</summary>
+internal enum RequestProfile
+{
+    /// <summary>A signed request object fetched by reference: client_id_prefix x509_hash, request_method request_uri_signed.</summary>
+    Signed,
+
+    /// <summary>The EU Age Verification request, plain query parameters: client_id_prefix redirect_uri, request_method url_query.</summary>
+    Av,
+}
+
 /// <summary>
 /// The harness configuration, read once and validated at startup.
 /// </summary>
@@ -23,6 +33,7 @@ internal sealed record HarnessSettings
     public required string Issuer { get; init; }
     public required string CredentialFormat { get; init; }
     public required ResponseMode ResponseMode { get; init; }
+    public required RequestProfile RequestProfile { get; init; }
     public required string RequestedClaim { get; init; }
     public required IReadOnlyList<X509Certificate2> TrustAnchors { get; init; }
 
@@ -60,6 +71,24 @@ internal sealed record HarnessSettings
                 $"Request:CredentialFormat must be 'dc+sd-jwt' or 'mso_mdoc', not '{format}'.");
         }
 
+        var responseMode = Enum.Parse<ResponseMode>(cfg["Request:ResponseMode"] ?? nameof(ResponseMode.DirectPostJwt));
+        var profile = Enum.Parse<RequestProfile>(cfg["Request:Profile"] ?? nameof(RequestProfile.Signed));
+
+        // The AV Profile has no encrypted response. Its builder refuses any other mode on the first request.
+        // Refused here instead, where the message names the setting.
+        if (profile == RequestProfile.Av && responseMode != ResponseMode.DirectPost)
+        {
+            throw new InvalidOperationException(
+                $"Request:Profile 'Av' needs Request:ResponseMode 'DirectPost', not '{responseMode}'.");
+        }
+
+        // And the profile is mdoc only (Annex A, A.6), which its builder also refuses on the first request.
+        if (profile == RequestProfile.Av && format != "mso_mdoc")
+        {
+            throw new InvalidOperationException(
+                $"Request:Profile 'Av' needs Request:CredentialFormat 'mso_mdoc', not '{format}'.");
+        }
+
         var anchors = LoadTrustAnchors(cfg);
         var isMdoc = format == "mso_mdoc";
 
@@ -82,8 +111,8 @@ internal sealed record HarnessSettings
             AuthorizationEndpoint = Required("Suite:AuthorizationEndpoint"),
             Issuer = Required("Suite:Issuer"),
             CredentialFormat = format,
-            ResponseMode = Enum.Parse<ResponseMode>(
-                cfg["Request:ResponseMode"] ?? nameof(ResponseMode.DirectPostJwt)),
+            ResponseMode = responseMode,
+            RequestProfile = profile,
             RequestedClaim = cfg["Request:Claim"] ?? "age_over_18",
             TrustAnchors = anchors,
 
