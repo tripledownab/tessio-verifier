@@ -65,8 +65,8 @@ public sealed class RequestParametersTests
     [Fact]
     public async Task Av_request_advertises_no_encryption_key_and_no_transaction_data()
     {
-        // Not an artefact of reading the wrong place: the profile has neither. direct_post is cleartext,
-        // and client_metadata is absent from the request altogether.
+        // Not an artefact of reading the wrong place: the profile has neither. direct_post is cleartext. The
+        // request's client_metadata carries vp_formats_supported only.
         var request = await BuildAvRequestAsync();
 
         Assert.Null(RequestParameters.TryGetEncryptionJwkJson(request));
@@ -158,28 +158,20 @@ public sealed class RequestParametersTests
     }
 
     [Fact]
-    public async Task Every_vct_value_is_read_back_from_the_query_string_encoding_too()
+    public void Every_vct_value_is_read_back_from_the_query_string_encoding_too()
     {
         // The test above proves the SIGNED encoding. This one proves the other, and they reach the
         // reader by different routes: FromRequestObject decodes a JWT payload, FromQuery parses the
-        // dcql_query parameter out of the URI. The AV profile has no request object at all, so the
-        // query string is the encoding that carries a real age verification request. Proving one
-        // encoding and assuming the other is how AV expectations read null in the first place, which
-        // is what the remarks on this class describe.
-        var built = await new AvPresentationRequestBuilder(new AvPresentationRequestBuilderOptions())
-            .BuildAsync(new PresentationRequestOptions
-            {
-                ClientId = $"redirect_uri:{ResponseUri}",
-                Nonce = "nonce-1",
-                State = "state-1",
-                DcqlQueryJson = Dcql.SdJwtVc(["urn:eudi:pid:1", "urn:eudi:pid:de:1"], "age_over_18"),
-                ResponseUri = ResponseUri,
-                ResponseMode = ResponseMode.DirectPost,
-                ClientMetadataJson = null,
-            });
+        // dcql_query parameter out of the URI. Proving one encoding and assuming the other is how AV
+        // expectations read null in the first place, which is what the remarks on this class describe. The
+        // query is written here rather than by AvPresentationRequestBuilder, which builds mso_mdoc requests only.
+        var dcql = Dcql.SdJwtVc(["urn:eudi:pid:1", "urn:eudi:pid:de:1"], "age_over_18");
+        var uri = new Uri($"av://?response_type=vp_token&response_mode=direct_post"
+            + $"&client_id={Uri.EscapeDataString($"redirect_uri:{ResponseUri}")}"
+            + $"&response_uri={Uri.EscapeDataString(ResponseUri.ToString())}"
+            + $"&dcql_query={Uri.EscapeDataString(dcql)}&nonce=nonce-1&state=state-1");
 
-        var values = RequestParameters.TryGetExpectedVctValues(
-            AsSessionRequest(built.AuthorizationRequestUri, requestObject: "", built));
+        var values = RequestParameters.TryGetExpectedVctValues(AsSessionRequest(uri, requestObject: ""));
 
         Assert.Equal(new[] { "urn:eudi:pid:1", "urn:eudi:pid:de:1" }, values);
     }
