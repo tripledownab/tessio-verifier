@@ -149,6 +149,8 @@ public sealed class VerifierInfoTests : IDisposable
         {
             ClientId = $"redirect_uri:{responseUri}",
             ResponseUri = new Uri(responseUri),
+            // The profile is mdoc only. It refuses any other query before it reaches verifier_info.
+            DcqlQueryJson = OpenId4Vp.Dcql.Mdoc("eu.europa.ec.av.1", "eu.europa.ec.av.1", "age_over_18"),
         };
 
         var error = await Assert.ThrowsAsync<InvalidOperationException>(() => builder.BuildAsync(options));

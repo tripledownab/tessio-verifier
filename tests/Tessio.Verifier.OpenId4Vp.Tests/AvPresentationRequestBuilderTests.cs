@@ -4,10 +4,12 @@ using System.Web;
 namespace Tessio.Verifier.OpenId4Vp.Tests;
 
 /// <summary>
-/// Pins the request against the EU AV Profile's own worked example (Annex A, A.11) rather than against a
-/// reading of the requirements list. A.6's delivery sentence leaves it open whether a request object is
-/// sent at all; the A.11 example does not. Source: eu-digital-identity-wallet/
-/// av-doc-technical-specification, docs/annexes/annex-A/annex-A-av-profile.md.
+/// Pins the request against the EU AV Profile (Annex A, A.6) and its worked example (A.11), from
+/// eu-digital-identity-wallet/av-doc-technical-specification, docs/annexes/annex-A/annex-A-av-profile.md. A.6
+/// rules out a request object ("The request and request_uri parameters MUST NOT be used"). The request carries
+/// one parameter the non-normative example does not: client_metadata. OpenID4VP 1.0 §5.9.3 has the redirect_uri
+/// prefix pass all verifier metadata there, §5.1 makes vp_formats_supported required when the wallet has no other
+/// way to learn it. A.3 keeps an optional parameter optional unless the profile says otherwise.
 /// </summary>
 public sealed class AvPresentationRequestBuilderTests
 {
@@ -58,17 +60,16 @@ public sealed class AvPresentationRequestBuilderTests
 
         Assert.DoesNotContain("request", query.Keys);
         Assert.DoesNotContain("request_uri", query.Keys);
-        Assert.DoesNotContain("client_metadata", query.Keys);
     }
 
-    /// <summary>Every parameter A.11 shows, and nothing else.</summary>
+    /// <summary>Every parameter A.11 shows plus client_metadata. Nothing else.</summary>
     [Fact]
-    public async Task Sends_exactly_the_parameters_the_profile_example_shows()
+    public async Task Sends_the_parameters_the_profile_example_shows_and_client_metadata()
     {
         var request = await Builder().BuildAsync(Options());
 
         Assert.Equal(
-            ["client_id", "dcql_query", "nonce", "response_mode", "response_type", "response_uri", "state"],
+            ["client_id", "client_metadata", "dcql_query", "nonce", "response_mode", "response_type", "response_uri", "state"],
             QueryOf(request.AuthorizationRequestUri).Keys.OrderBy(k => k, StringComparer.Ordinal));
     }
 
@@ -151,13 +152,85 @@ public sealed class AvPresentationRequestBuilderTests
         Assert.Contains("direct_post", ex.Message, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// With none given, client_metadata is the library's own for the formats the DCQL query asks for: the
+    /// mso_mdoc algorithms and no encryption key, since direct_post is not encrypted.
+    /// </summary>
     [Fact]
-    public async Task Refuses_client_metadata_rather_than_dropping_it_silently()
+    public async Task Carries_the_library_client_metadata_for_the_requested_format_by_default()
+    {
+        var request = await Builder().BuildAsync(Options());
+
+        var sent = QueryOf(request.AuthorizationRequestUri)["client_metadata"];
+        Assert.Equal(ClientMetadata.Build("mso_mdoc"), sent);
+        using var metadata = JsonDocument.Parse(sent);
+
+        // SPEC: OpenID4VP 1.0 Appendix B.2.2 names these two members of the mso_mdoc object.
+        var mdoc = metadata.RootElement.GetProperty("vp_formats_supported").GetProperty("mso_mdoc");
+        Assert.True(mdoc.GetProperty("issuerauth_alg_values").GetArrayLength() > 0);
+        Assert.True(mdoc.GetProperty("deviceauth_alg_values").GetArrayLength() > 0);
+        Assert.False(metadata.RootElement.TryGetProperty("jwks", out _));
+    }
+
+    [Fact]
+    public async Task Sends_a_callers_client_metadata_that_carries_vp_formats_supported()
+    {
+        const string metadata = """{"vp_formats_supported":{"mso_mdoc":{"issuerauth_alg_values":[-7]}}}""";
+
+        var request = await Builder().BuildAsync(Options() with { ClientMetadataJson = metadata });
+
+        Assert.Equal(metadata, QueryOf(request.AuthorizationRequestUri)["client_metadata"]);
+    }
+
+    [Theory]
+    [InlineData("""{"client_name":"x"}""")]
+    [InlineData("not json")]
+    [InlineData("""{"vp_formats_supported":{"mso_mdoc":5}}""")]
+    [InlineData("""{"vp_formats_supported":{}}""")]
+    [InlineData("""{"vp_formats_supported":{"dc+sd-jwt":{}}}""")]
+    [InlineData("""{"vp_formats_supported":{"mso_mdoc":{},"dc+sd-jwt":{}}}""")]
+    [InlineData("""{"vp_formats_supported":{"mso_mdoc":{}},"jwks":1,"jwks":2}""")]
+    [InlineData("""["vp_formats_supported"]""")]
+    [InlineData("""{"vp_formats_supported":{"mso_mdoc":{}},"jwks":{"keys":[]}}""")]
+    [InlineData("""{"vp_formats_supported":{"mso_mdoc":{}},"encrypted_response_enc_values_supported":["A128GCM"]}""")]
+    public async Task Refuses_client_metadata_without_vp_formats_supported_or_with_encryption(string metadata)
     {
         var ex = await Assert.ThrowsAsync<InvalidOperationException>(
-            () => Builder().BuildAsync(Options() with { ClientMetadataJson = """{"client_name":"x"}""" }));
+            () => Builder().BuildAsync(Options() with { ClientMetadataJson = metadata }));
 
         Assert.Contains("client_metadata", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Refuses_transaction_data_rather_than_dropping_it()
+    {
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => Builder().BuildAsync(Options() with { TransactionDataJson = """["e30"]""" }));
+
+        Assert.Contains("transaction_data", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Refuses_client_metadata_nested_deeper_than_metadata_goes()
+    {
+        var deep = """{"vp_formats_supported":{"mso_mdoc":{"x":""" + new string('[', 20) + new string(']', 20) + "}}}";
+
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => Builder().BuildAsync(Options() with { ClientMetadataJson = deep }));
+    }
+
+    /// <summary>SPEC: A.6 — "This transport is for ISO mDoc format attestations only."</summary>
+    [Theory]
+    [InlineData("""{"credentials":[{"id":"pid","format":"dc+sd-jwt","meta":{"vct_values":["urn:eudi:pid:1"]}}]}""")]
+    [InlineData("""{"credentials":[{"id":"a","format":"mso_mdoc","meta":{"doctype_value":"x"}},{"id":"b","format":"jwt_vc_json"}]}""")]
+    [InlineData("""{"credentials":[]}""")]
+    [InlineData("not json")]
+    public async Task Refuses_a_query_for_anything_but_mso_mdoc(string dcql)
+    {
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => Builder().BuildAsync(Options() with { DcqlQueryJson = dcql }));
+
+        Assert.Contains("mso_mdoc", ex.Message, StringComparison.Ordinal);
     }
 
     /// <summary>

@@ -21,8 +21,9 @@ public interface IAvPresentationRequestBuilder
     /// <summary>Builds an unsigned, plain-parameter presentation request from the supplied options.</summary>
     /// <param name="options">
     /// Per-request inputs. <see cref="PresentationRequestOptions.ResponseMode"/> must be
-    /// <see cref="ResponseMode.DirectPost"/>, and <see cref="PresentationRequestOptions.ClientMetadataJson"/>
-    /// should be null: this profile encrypts nothing and identifies the verifier by its response URI.
+    /// <see cref="ResponseMode.DirectPost"/>. Leave <see cref="PresentationRequestOptions.ClientMetadataJson"/> null
+    /// to send the library's metadata for the formats the DCQL query asks for. One given must carry
+    /// vp_formats_supported and no encryption members, since this profile encrypts nothing.
     /// </param>
     /// <param name="ct">Cancellation token.</param>
     Task<AvPresentationRequest> BuildAsync(

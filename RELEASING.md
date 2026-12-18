@@ -50,8 +50,9 @@ a fix, minor for additive API. A `contracts-v0` change must be additive (see the
    but it costs one run, so just do it.
 2. Run **every** OIDF conformance setup against the local suite and commit the record
    (`tools/conformance-harness/README.md` has the setup). `tools/conformance_setups.py` lists them: the
-   HAIP plan in both credential formats plus the general OpenID4VP plan in both formats with plain
-   `direct_post`, which HAIP excludes. The recorder and the release gate both read that list.
+   HAIP plan in both credential formats, the general OpenID4VP plan in both formats with plain
+   `direct_post` (which HAIP excludes) and the general plan in the EU Age Verification request shape for
+   mdoc. The recorder and the release gate both read that list.
 
    **First bring the suite to its newest release.** Pull its source and its images, then restart it:
 
@@ -105,13 +106,22 @@ a fix, minor for additive API. A `contracts-v0` change must be additive (see the
      --set-variant client_id_prefix=x509_hash --set-variant request_method=request_uri_signed \
      --set-variant response_mode=direct_post \
      --record ../../conformance-record.json
+
+   # The Age Verification request shape, mdoc only, from a harness on Request:Profile "Av" and
+   # Request:ResponseMode "DirectPost".
+   sh serve-export.sh <your keys>/appsettings.Local.oidf-mdoc-av.json &
+   python3 run-plan.py --clone-plan <iso_mdl plan> --harness https://localhost:5100 \
+     --plan-name oid4vp-1final-verifier-test-plan --set-variant vp_profile=plain_vp \
+     --set-variant client_id_prefix=redirect_uri --set-variant request_method=url_query \
+     --set-variant response_mode=direct_post \
+     --record ../../conformance-record.json
    ```
 
    **What the suite cannot test.** Its verifier tests send the response by `direct_post` or
    `direct_post.jwt` only (`VP1FinalVerifierResponseMode` at release 5.3.5), so nothing here exercises
    the Digital Credentials API. For mdoc, its mock wallet issues an mDL, a Photo ID or an EU PID and no
-   other document type, so the age verification doctype is not tested here either. Test those another way
-   before a release that changes them.
+   other document type, so the Age Verification setup runs its request shape with an mDL and the age
+   verification doctype itself is not tested here. Test those another way before a release that changes them.
 
    `--record` writes only after the run passes, and only against a harness `serve-export.sh` built
    from an export of `HEAD` it verified file by file and compiled isolated from the machine, so the

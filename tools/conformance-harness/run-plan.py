@@ -45,9 +45,15 @@ HARNESS_FORMAT = {"sd_jwt_vc": "dc+sd-jwt", "iso_mdl": "mso_mdoc"}
 # verifier bug and is a configuration one.
 HARNESS_RESPONSE_MODE = {"direct_post": "DirectPost", "direct_post.jwt": "DirectPostJwt"}
 
+# And for the request the harness serves (Request:Profile), which /config reports in the suite's own names: a
+# signed request object by reference or the AV Profile's plain query parameters.
+HARNESS_CLIENT_ID_PREFIX = {"x509_hash": "x509_hash", "redirect_uri": "redirect_uri"}
+HARNESS_REQUEST_METHOD = {"request_uri_signed": "request_uri_signed", "url_query": "url_query"}
+
 # What /config must carry to be this harness's. A server answering JSON without them is something else
 # on the port, and the preflight says so rather than failing on a missing key.
-HARNESS_CONFIG_KEYS = {"credentialFormat", "responseMode", "authorizationEndpoint", "srcTree", "exportOf", "instance"}
+HARNESS_CONFIG_KEYS = {"credentialFormat", "responseMode", "clientIdPrefix", "requestMethod", "authorizationEndpoint",
+                       "srcTree", "exportOf", "instance"}
 # Build stamps a harness may legitimately lack: a working-tree build has no exportOf, an export no srcTree.
 HARNESS_OPTIONAL_STAMPS = {"srcTree", "exportOf"}
 
@@ -276,12 +282,16 @@ def preflight(args):
 
     harness = fetch_harness_config(args)
 
-    # The variant, the response mode and the alias each fail every module for the wrong reason when they
-    # disagree. Both ends state all three, so compare them rather than trusting whichever
-    # appsettings.Local.json was copied in last. A plan missing one is refused, not waved past.
-    variant = plan.get("variant") or {}
+    # The variant, the response mode, the request and the alias each fail every module for the wrong reason
+    # when they disagree. Both ends state them all, so compare them rather than trusting whichever
+    # appsettings.Local.json was copied in last. A plan missing one is refused, not waved past. The HAIP plan
+    # fixes its client id prefix and request method per module rather than in its variant.
+    haip = plan.get("planName") == conformance_setups.HAIP_PLAN
+    variant = (plan.get("variant") or {}) | (MODULE_VARIANT if haip else {})
     for key, mapping, have in (("credential_format", HARNESS_FORMAT, harness["credentialFormat"]),
-                               ("response_mode", HARNESS_RESPONSE_MODE, harness["responseMode"])):
+                               ("response_mode", HARNESS_RESPONSE_MODE, harness["responseMode"]),
+                               ("client_id_prefix", HARNESS_CLIENT_ID_PREFIX, harness["clientIdPrefix"]),
+                               ("request_method", HARNESS_REQUEST_METHOD, harness["requestMethod"])):
         wanted = variant.get(key)
         if wanted not in mapping:
             sys.exit(f"the plan's {key} is {wanted!r}, which this script does not map, so there is nothing "
