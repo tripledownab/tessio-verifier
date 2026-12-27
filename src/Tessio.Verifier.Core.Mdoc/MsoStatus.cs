@@ -42,7 +42,7 @@ internal static class MsoStatus
     /// Every reference the element carries, or the reason it is unusable. Both mechanisms may be present,
     /// and each one present is checked.
     /// </summary>
-    public static (IReadOnlyList<RevocationListReference> References, string? Problem) Read(byte[] encoded)
+    public static (IReadOnlyList<RevocationListReference> References, StatusRefusal.Problem? Problem) Read(byte[] encoded)
     {
         try
         {
@@ -74,12 +74,12 @@ internal static class MsoStatus
 
             reader.ReadEndMap();
             return references.Count == 0
-                ? ([], "The MSO status element names neither a status_list nor an identifier_list.")
+                ? ([], new StatusRefusal.Problem(ErrorReasons.StatusReferenceInvalid, "The MSO status element names neither a status_list nor an identifier_list."))
                 : (references, null);
         }
         catch (Exception e) when (CborFailure.IsMalformed(e))
         {
-            return ([], $"The MSO status element is malformed: {e.Message}");
+            return ([], new(ErrorReasons.StatusReferenceInvalid, $"The MSO status element is malformed: {e.Message}"));
         }
     }
 

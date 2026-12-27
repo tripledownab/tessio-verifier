@@ -120,7 +120,7 @@ internal sealed class StatusListChecker
         var mechanism = statusList is null ? null : RevocationMechanism.TokenStatusList;
         if (idx < 0 || uri is null)
         {
-            return Checked(mechanism, uri, [Error(ErrorCodes.StatusInvalid, "The status claim carries no valid status_list.idx/uri.")], null);
+            return Checked(mechanism, uri, [StatusRefusal.Invalid(ErrorReasons.StatusReferenceInvalid, "The status claim carries no valid status_list.idx/uri.")], null);
         }
 
         var (errors, signer) = await CheckListAsync(uri, idx, ct).ConfigureAwait(false);
@@ -151,7 +151,7 @@ internal sealed class StatusListChecker
         // silent: an http:// list is retrieved perfectly well and the answer is whatever the network said.
         if (!Uri.TryCreate(uri, UriKind.Absolute, out var statusUri) || statusUri.Scheme != Uri.UriSchemeHttps)
         {
-            return ([Error(ErrorCodes.StatusInvalid, $"The status list uri '{uri}' is not an HTTPS URI.")], null);
+            return ([StatusRefusal.Invalid(ErrorReasons.ListUriNotHttps, $"The status list uri '{uri}' is not an HTTPS URI.")], null);
         }
 
         if (_cache.Get(uri, _clock.GetUtcNow()) is { } cached)
@@ -174,7 +174,7 @@ internal sealed class StatusListChecker
             // asks to stop, and is not an unreachable list.
             ct.ThrowIfCancellationRequested();
             // Fail closed: an unreachable status list means the revocation state is unknown.
-            return ([Error(ErrorCodes.StatusUnresolvable, $"The status list at '{uri}' could not be retrieved: {e.Message}")], null);
+            return ([StatusRefusal.Unresolvable(ErrorReasons.ListUnreachable, $"The status list at '{uri}' could not be retrieved: {e.Message}")], null);
         }
 
         return await ValidateStatusListTokenAsync(statusListJwt, uri, idx, ct).ConfigureAwait(false);
@@ -185,18 +185,18 @@ internal sealed class StatusListChecker
     {
         if (!CompactJwt.TryParse(statusListJwt, out var token))
         {
-            return ([Error(ErrorCodes.StatusInvalid, "The status list response is not a well-formed JWT.")], null);
+            return ([StatusRefusal.Invalid(ErrorReasons.ListMalformed, "The status list response is not a well-formed JWT.")], null);
         }
 
         // SPEC: §5.1 — typ MUST be statuslist+jwt.
         if (!string.Equals(token.Typ, StatusListTyp, StringComparison.Ordinal))
         {
-            return ([Error(ErrorCodes.StatusInvalid, $"Status list token typ is '{token.Typ}'; expected '{StatusListTyp}'.")], null);
+            return ([StatusRefusal.Invalid(ErrorReasons.ListMalformed, $"Status list token typ is '{token.Typ}'; expected '{StatusListTyp}'.")], null);
         }
 
         if (!SdJwtConstants.AllowedAlgorithms.Contains(token.Alg))
         {
-            return ([Error(ErrorCodes.StatusInvalid, $"Status list token algorithm '{token.Alg}' is not permitted.")], null);
+            return ([StatusRefusal.Invalid(ErrorReasons.ListAlgorithmRefused, $"Status list token algorithm '{token.Alg}' is not permitted.")], null);
         }
 
         // Identified from the token alone. Its keys are fetched only once the signer is trusted, below.
@@ -209,11 +209,11 @@ internal sealed class StatusListChecker
         catch (SdJwtProcessingException e) when (e.Code == ErrorCodes.StructureInvalid)
         {
             // A token that is not well-formed is not one whose signer is unknown: it is answered as malformed.
-            return ([Error(ErrorCodes.StatusInvalid, $"The status list token is malformed: {e.Message}")], null);
+            return ([StatusRefusal.Invalid(ErrorReasons.ListMalformed, $"The status list token is malformed: {e.Message}")], null);
         }
         catch (SdJwtProcessingException e)
         {
-            return ([Error(ErrorCodes.StatusUnresolvable, $"The status list signer's key could not be resolved: {e.Message}")], null);
+            return ([StatusRefusal.Unresolvable(ErrorReasons.ListTrustUnresolvable, $"The status list signer's key could not be resolved: {e.Message}")], null);
         }
 
         // Two things make a status list token ours to believe, and neither is its issuer identifier.
@@ -260,7 +260,7 @@ internal sealed class StatusListChecker
         if (trustFailure is not null)
         {
             // A trust seam may do network I/O. Fail closed and name the cause, as TrustSeam explains.
-            return ([Error(ErrorCodes.StatusUnresolvable, $"The status list signer's trust could not be resolved: {trustFailure.Message}")], null);
+            return ([StatusRefusal.Unresolvable(ErrorReasons.ListTrustUnresolvable, $"The status list signer's trust could not be resolved: {trustFailure.Message}")], null);
         }
 
         // The signer a revocation check reports. A refused signer is reported as the seam judged it. A trusted one is
@@ -277,8 +277,9 @@ internal sealed class StatusListChecker
         if (!trust.Trusted)
         {
             return Fail(
-                Error(
+                StatusRefusal.Of(
                     TrustSeam.RefusalCode(trust, ErrorCodes.StatusInvalid),
+                    ErrorReasons.ListChainUntrusted,
                     trust.Reason is null
                         ? $"The status list token's signer '{resolution.Issuer}' is not trusted."
                         : $"The status list token's signer is not trusted: {trust.Reason}"));
@@ -292,7 +293,7 @@ internal sealed class StatusListChecker
         }
         catch (SdJwtProcessingException e)
         {
-            return Fail(Error(ErrorCodes.StatusUnresolvable, $"The status list signer's key could not be resolved: {e.Message}"));
+            return Fail(StatusRefusal.Unresolvable(ErrorReasons.ListTrustUnresolvable, $"The status list signer's key could not be resolved: {e.Message}"));
         }
 
         var validation = await new JsonWebTokenHandler().ValidateTokenAsync(statusListJwt, new TokenValidationParameters
@@ -307,16 +308,21 @@ internal sealed class StatusListChecker
 
         if (!validation.IsValid)
         {
-            return Fail(Error(ErrorCodes.StatusInvalid, "The status list token signature does not verify."));
+            return Fail(StatusRefusal.Invalid(ErrorReasons.ListSignatureInvalid, "The status list token signature does not verify."));
         }
 
         // Its key has verified the token, so the certificate it rests on can be named, by the rule every verdict uses.
         signer = SigningCertificate.Name(judged, trust, resolution.CertificateChain);
 
         // SPEC: §8.3 — sub MUST equal the uri referenced by the credential.
-        if (!token.TryGetClaim("sub", out var subClaim) || !string.Equals(subClaim.Value, uri, StringComparison.Ordinal))
+        if (!token.TryGetClaim("sub", out var subClaim))
         {
-            return Fail(Error(ErrorCodes.StatusInvalid, "The status list token sub does not match the referenced uri."));
+            return Fail(StatusRefusal.Invalid(ErrorReasons.ListClaimMissing, "The status list token lacks the required sub claim."));
+        }
+
+        if (!string.Equals(subClaim.Value, uri, StringComparison.Ordinal))
+        {
+            return Fail(StatusRefusal.Invalid(ErrorReasons.ListSubjectMismatch, "The status list token sub does not match the referenced uri."));
         }
 
         // Read from the JSON itself rather than from the handler's claims, which turn a string "300.5" and the
@@ -326,7 +332,7 @@ internal sealed class StatusListChecker
         using var payloadDoc = ParseStrict(token.EncodedPayload);
         if (payloadDoc is null)
         {
-            return Fail(Error(ErrorCodes.StatusInvalid, $"The status list token payload is not JSON with {StrictJson.Accepts}."));
+            return Fail(StatusRefusal.Invalid(ErrorReasons.ListMalformed, $"The status list token payload is not JSON with {StrictJson.Accepts}."));
         }
 
         var claims = payloadDoc.RootElement;
@@ -334,7 +340,7 @@ internal sealed class StatusListChecker
         // SPEC: §5.1 — iat is REQUIRED, and §8.3 step 3b says to "Check for the existence of the required claims".
         if (!claims.TryGetProperty("iat", out var iat))
         {
-            return Fail(Error(ErrorCodes.StatusInvalid, "The status list token lacks the required iat claim."));
+            return Fail(StatusRefusal.Invalid(ErrorReasons.ListClaimMissing, "The status list token lacks the required iat claim."));
         }
 
         // iat, exp and nbf are NumericDates (RFC 7519 section 2), so JSON numbers. A string is refused rather than
@@ -347,7 +353,7 @@ internal sealed class StatusListChecker
             || (hasExp && !UnixTime.TryFromNumericDate(exp, out expiry))
             || (hasNbf && !UnixTime.TryFromNumericDate(nbf, out notBefore)))
         {
-            return Fail(Error(ErrorCodes.StatusInvalid, "The status list token carries an iat, exp or nbf that is not a number."));
+            return Fail(StatusRefusal.Invalid(ErrorReasons.ListMalformed, "The status list token carries an iat, exp or nbf that is not a number."));
         }
 
         // SPEC: §5.1 — ttl, if present, "MUST be a positive number encoded in JSON as a number". Refused
@@ -357,7 +363,7 @@ internal sealed class StatusListChecker
         {
             if (!TryReadPositiveSeconds(ttl, out var seconds))
             {
-                return Fail(Error(ErrorCodes.StatusInvalid, "The status list token's ttl is not a positive number."));
+                return Fail(StatusRefusal.Invalid(ErrorReasons.ListMalformed, "The status list token's ttl is not a positive number."));
             }
 
             ttlSeconds = seconds;
@@ -368,7 +374,7 @@ internal sealed class StatusListChecker
         DateTimeOffset? expiresAt = hasExp ? expiry : null;
         if (hasExp && now - _clockSkew >= expiry)
         {
-            return Fail(Error(ErrorCodes.StatusUnresolvable, "The status list token is expired; current status is unknown."));
+            return Fail(StatusRefusal.Unresolvable(ErrorReasons.ListExpired, "The status list token is expired; current status is unknown."));
         }
 
         // SPEC: §5.1 — "Relying Parties MUST reject JWTs that are not valid in all other respects per "JSON Web
@@ -376,14 +382,18 @@ internal sealed class StatusListChecker
         // validation is off above, so it is checked here, answered as the mdoc path answers a list not valid yet.
         if (hasNbf && now + _clockSkew < notBefore)
         {
-            return Fail(Error(ErrorCodes.StatusUnresolvable, "The status list token is not valid yet; current status is unknown."));
+            return Fail(StatusRefusal.Unresolvable(ErrorReasons.ListNotYetValid, "The status list token is not valid yet; current status is unknown."));
         }
 
         // SPEC: §4.2 — status_list: { "bits": 1|2|4|8, "lst": base64url(zlib-deflate(bytes)) }. The kinds are
         // checked first because JsonElement throws when asked for a property of a non-object or a number of a
         // non-number, and that throw would answer structure_invalid for the whole credential.
-        if (!claims.TryGetProperty("status_list", out var statusListProp)
-            || statusListProp.ValueKind != JsonValueKind.Object
+        if (!claims.TryGetProperty("status_list", out var statusListProp))
+        {
+            return Fail(StatusRefusal.Invalid(ErrorReasons.ListClaimMissing, "The status list token carries no status_list claim."));
+        }
+
+        if (statusListProp.ValueKind != JsonValueKind.Object
             || !statusListProp.TryGetProperty("bits", out var bitsProp)
             || !statusListProp.TryGetProperty("lst", out var lstProp)
             || bitsProp.ValueKind != JsonValueKind.Number
@@ -391,7 +401,7 @@ internal sealed class StatusListChecker
             || !StatusListValues.IsAllowedBits(bits)
             || lstProp.ValueKind != JsonValueKind.String)
         {
-            return Fail(Error(ErrorCodes.StatusInvalid, "The status list token carries no valid status_list claim."));
+            return Fail(StatusRefusal.Invalid(ErrorReasons.ListMalformed, "The status list token carries no valid status_list claim."));
         }
 
         byte[] compressed;
@@ -401,7 +411,7 @@ internal sealed class StatusListChecker
         }
         catch (FormatException)
         {
-            return Fail(Error(ErrorCodes.StatusInvalid, "The status list bitstring could not be decompressed."));
+            return Fail(StatusRefusal.Invalid(ErrorReasons.ListMalformed, "The status list bitstring could not be decompressed."));
         }
 
         var (decompressed, decompressFailure) = await StatusListValues.DecompressAsync(compressed, ct).ConfigureAwait(false);
@@ -467,5 +477,4 @@ internal sealed class StatusListChecker
         }
     }
 
-    private static VerificationError Error(string code, string message) => new() { Code = code, Message = message };
 }

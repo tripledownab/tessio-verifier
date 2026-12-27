@@ -61,6 +61,12 @@ internal sealed class RevocationListBuilder : IDisposable
     /// <summary>The <c>exp</c> claim; omitted when null.</summary>
     public DateTimeOffset? ExpiresAt { get; set; } = DateTimeOffset.UtcNow.AddDays(1);
 
+    /// <summary>
+    /// The <c>exp</c> claim written as this value instead, a double or a string, for a date that is not a usable
+    /// NumericDate; null writes <see cref="ExpiresAt"/>.
+    /// </summary>
+    public object? ExpiresAtRaw { get; set; }
+
     /// <summary>The <c>iat</c> claim; omitted when null.</summary>
     public DateTimeOffset? IssuedAt { get; set; } = DateTimeOffset.UtcNow.AddMinutes(-1);
 
@@ -214,7 +220,20 @@ internal sealed class RevocationListBuilder : IDisposable
             claims.WriteInt64(nbf.ToUnixTimeSeconds());
         }
 
-        if (ExpiresAt is { } exp)
+        if (ExpiresAtRaw is { } raw)
+        {
+            claims.WriteInt64(4);
+            switch (raw)
+            {
+                case double d:
+                    claims.WriteDouble(d);
+                    break;
+                default:
+                    claims.WriteTextString(raw.ToString()!);
+                    break;
+            }
+        }
+        else if (ExpiresAt is { } exp)
         {
             claims.WriteInt64(4);
             claims.WriteInt64(exp.ToUnixTimeSeconds());

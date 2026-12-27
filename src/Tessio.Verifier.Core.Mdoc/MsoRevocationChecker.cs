@@ -52,7 +52,7 @@ internal sealed class MsoRevocationChecker
         var (references, problem) = MsoStatus.Read(statusEncoded);
         if (problem is not null)
         {
-            List<VerificationError> unread = [Error(ErrorCodes.StatusInvalid, problem)];
+            List<VerificationError> unread = [StatusRefusal.Invalid(problem.Reason, problem.Message)];
             return (unread, [new RevocationCheck { Outcome = RevocationCheck.OutcomeOf(unread) }]);
         }
 
@@ -90,7 +90,7 @@ internal sealed class MsoRevocationChecker
         // network says. Checked before the cache, so a cleartext uri is never answered from it either.
         if (!Uri.TryCreate(reference.Uri, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps)
         {
-            return ([Error(ErrorCodes.StatusInvalid, $"The MSO revocation list uri '{reference.Uri}' is not an HTTPS URI.")], null);
+            return ([StatusRefusal.Invalid(ErrorReasons.ListUriNotHttps, $"The MSO revocation list uri '{reference.Uri}' is not an HTTPS URI.")], null);
         }
 
         var cacheKey = $"{reference.Kind}|{reference.Uri}";
@@ -116,19 +116,19 @@ internal sealed class MsoRevocationChecker
             // asks to stop, and is not an unreachable list.
             ct.ThrowIfCancellationRequested();
             // Fail closed: an unreachable list means the revocation state is unknown.
-            return ([Error(ErrorCodes.StatusUnresolvable, $"The MSO revocation list at '{reference.Uri}' could not be retrieved: {e.Message}")], null);
+            return ([StatusRefusal.Unresolvable(ErrorReasons.ListUnreachable, $"The MSO revocation list at '{reference.Uri}' could not be retrieved: {e.Message}")], null);
         }
 
         var (token, problem) = MsoRevocationListToken.Decode(body, reference.Kind);
         if (token is null)
         {
-            return ([Error(ErrorCodes.StatusInvalid, problem!)], null);
+            return ([StatusRefusal.Invalid(problem!.Reason, problem.Message)], null);
         }
 
         // SPEC: draft-ietf-oauth-status-list-20 section 8.3 step 4a, the subject MUST equal the referenced uri.
         if (!string.Equals(token.Subject, reference.Uri, StringComparison.Ordinal))
         {
-            return ([Error(ErrorCodes.StatusInvalid, "The MSO revocation list's sub does not match the uri the MSO references.")], null);
+            return ([StatusRefusal.Invalid(ErrorReasons.ListSubjectMismatch, "The MSO revocation list's sub does not match the uri the MSO references.")], null);
         }
 
         // SPEC: draft-ietf-oauth-status-list-20 section 8.3 step 4c, exp "MUST be checked", and section 13.7, an
@@ -136,14 +136,14 @@ internal sealed class MsoRevocationChecker
         var now = _clock.GetUtcNow();
         if (now - _clockSkew >= token.ExpiresAt)
         {
-            return ([Error(ErrorCodes.StatusUnresolvable, "The MSO revocation list is expired; the current status is unknown.")], null);
+            return ([StatusRefusal.Unresolvable(ErrorReasons.ListExpired, "The MSO revocation list is expired; the current status is unknown.")], null);
         }
 
         // SPEC: draft-ietf-oauth-status-list-20 section 8.3 step 3a validates the token per RFC 8392 section 7.2,
         // and RFC 8392 section 3.1.5 gives nbf the processing rules of RFC 7519: not accepted before it.
         if (token.NotBefore is { } notBefore && now + _clockSkew < notBefore)
         {
-            return ([Error(ErrorCodes.StatusUnresolvable, "The MSO revocation list is not valid yet; the current status is unknown.")], null);
+            return ([StatusRefusal.Unresolvable(ErrorReasons.ListNotYetValid, "The MSO revocation list is not valid yet; the current status is unknown.")], null);
         }
 
         byte[]? list = null;

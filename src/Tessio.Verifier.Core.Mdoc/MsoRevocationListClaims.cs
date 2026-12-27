@@ -54,7 +54,7 @@ internal static class MsoRevocationListClaims
                     var ttlValue = reader.ReadUInt64();
                     ttl = ttlValue switch
                     {
-                        0 => throw new MsoRevocationListToken.InvalidListException("The MSO revocation list's ttl is not a positive integer."),
+                        0 => throw new MsoRevocationListToken.InvalidListException(ErrorReasons.ListMalformed, "The MSO revocation list's ttl is not a positive integer."),
                         > long.MaxValue => long.MaxValue,
                         _ => (long)ttlValue,
                     };
@@ -79,24 +79,24 @@ internal static class MsoRevocationListClaims
         // refusal says which claims the list's issuer has to add.
         if (subject is null || iat is null || exp is null)
         {
-            throw new MsoRevocationListToken.InvalidListException(LacksClaims(subject is null, iat is null, exp is null));
+            throw new MsoRevocationListToken.InvalidListException(ErrorReasons.ListClaimMissing, LacksClaims(subject is null, iat is null, exp is null));
         }
 
         if (kind == RevocationListKind.StatusList)
         {
             return bits is null || lst is null
-                ? throw new MsoRevocationListToken.InvalidListException("The MSO revocation list carries no status list claim (65533).")
+                ? throw new MsoRevocationListToken.InvalidListException(ErrorReasons.ListClaimMissing, "The MSO revocation list carries no status list claim (65533).")
                 : new MsoRevocationListToken(chain, subject, DateTimeOffset.FromUnixTimeSeconds(exp.Value), NotBefore(nbf), ttl, (int)bits, lst, null);
         }
 
         // SPEC: EAA-6.2.10.1-09, "the StatusList claim shall not be present in the CWT claims set".
         if (sawStatusList)
         {
-            throw new MsoRevocationListToken.InvalidListException("The identifier list carries a status list claim (65533), which it must not.");
+            throw new MsoRevocationListToken.InvalidListException(ErrorReasons.ListMalformed, "The identifier list carries a status list claim (65533), which it must not.");
         }
 
         return identifiers is null
-            ? throw new MsoRevocationListToken.InvalidListException("The MSO revocation list carries no identifier list claim (65530).")
+            ? throw new MsoRevocationListToken.InvalidListException(ErrorReasons.ListClaimMissing, "The MSO revocation list carries no identifier list claim (65530).")
             : new MsoRevocationListToken(chain, subject, DateTimeOffset.FromUnixTimeSeconds(exp.Value), NotBefore(nbf), ttl, 0, null, identifiers);
     }
 
@@ -126,7 +126,7 @@ internal static class MsoRevocationListClaims
         reader.ReadEndMap();
         return bits is { } b && StatusListValues.IsAllowedBits(b) && lst is not null
             ? (b, lst)
-            : throw new MsoRevocationListToken.InvalidListException("The status list claim does not carry bits of 1, 2, 4 or 8 and an lst byte string.");
+            : throw new MsoRevocationListToken.InvalidListException(ErrorReasons.ListMalformed, "The status list claim does not carry bits of 1, 2, 4 or 8 and an lst byte string.");
     }
 
     // SPEC: EAA-6.2.10.1-10, IdentifierList = { 'identifiers': { * Identifier => IdentifierInfo },
@@ -156,7 +156,7 @@ internal static class MsoRevocationListClaims
         }
 
         reader.ReadEndMap();
-        return identifiers ?? throw new MsoRevocationListToken.InvalidListException("The identifier list claim carries no identifiers map.");
+        return identifiers ?? throw new MsoRevocationListToken.InvalidListException(ErrorReasons.ListMalformed, "The identifier list claim carries no identifiers map.");
     }
 
     private static string LacksClaims(bool sub, bool iat, bool exp)
@@ -176,7 +176,7 @@ internal static class MsoRevocationListClaims
         CborReaderState.HalfPrecisionFloat or CborReaderState.SinglePrecisionFloat or CborReaderState.DoublePrecisionFloat
             => reader.ReadDouble() is var d && double.IsFinite(d) && Math.Abs(d) < 253402300800
                 ? (long)Math.Floor(d)
-                : throw new MsoRevocationListToken.InvalidListException("The MSO revocation list carries an out-of-range date."),
-        _ => throw new MsoRevocationListToken.InvalidListException("The MSO revocation list carries a date that is not a number."),
+                : throw new MsoRevocationListToken.InvalidListException(ErrorReasons.ListMalformed, "The MSO revocation list carries an out-of-range date."),
+        _ => throw new MsoRevocationListToken.InvalidListException(ErrorReasons.ListMalformed, "The MSO revocation list carries a date that is not a number."),
     };
 }

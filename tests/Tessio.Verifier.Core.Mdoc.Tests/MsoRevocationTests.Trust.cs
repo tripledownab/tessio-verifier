@@ -111,7 +111,7 @@ public sealed partial class MsoRevocationTests
         _http.Serve(ListUri, _list.StatusList(ListUri, bits: 1, 0));
         var seam = new AnchorPerLeaf(_builder.DsCertificate);
 
-        AssertRefused(await VerifyAsync(Verifier(trust: seam)), ErrorCodes.StatusInvalid);
+        AssertRefused(await VerifyAsync(Verifier(trust: seam)), ErrorCodes.StatusInvalid, ErrorReasons.ListChainInvalid);
     }
 
     [Fact]
@@ -204,7 +204,7 @@ public sealed partial class MsoRevocationTests
         _http.Serve(ListUri, _list.StatusList(ListUri, bits: 1, 0));
         var pinned = new StaticTrustListResolver([], source: "mdoc-test", trustAnchors: [_builder.DsCertificate]);
 
-        AssertRefused(await VerifyAsync(Verifier(trust: pinned)), ErrorCodes.StatusUnresolvable);
+        AssertRefused(await VerifyAsync(Verifier(trust: pinned)), ErrorCodes.StatusUnresolvable, ErrorReasons.ListTrustUnresolvable);
     }
 
     [Fact]
@@ -214,7 +214,7 @@ public sealed partial class MsoRevocationTests
         _builder.MsoStatus = RevocationListBuilder.StatusListReference(0, ListUri);
         _http.Serve(ListUri, _list.StatusList(ListUri, bits: 1, 0));
 
-        AssertRefused(await VerifyAsync(Verifier(trust: new RefusesAllButTheDocumentSigner(_builder.DsCertificate))), ErrorCodes.StatusInvalid);
+        AssertRefused(await VerifyAsync(Verifier(trust: new RefusesAllButTheDocumentSigner(_builder.DsCertificate))), ErrorCodes.StatusInvalid, ErrorReasons.ListChainUntrusted);
     }
 
     [Fact]
@@ -346,7 +346,7 @@ public sealed partial class MsoRevocationTests
 
         _builder.X5ChainWithoutIssuer = true;
 
-        AssertRefused(await VerifyAsync(Verifier(trust: new TrustsEverythingNamingNoAnchor())), ErrorCodes.StatusUnresolvable);
+        AssertRefused(await VerifyAsync(Verifier(trust: new TrustsEverythingNamingNoAnchor())), ErrorCodes.StatusUnresolvable, ErrorReasons.ListTrustUnresolvable);
     }
 
     // ---- Cache ----

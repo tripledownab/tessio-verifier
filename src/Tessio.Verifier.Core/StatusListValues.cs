@@ -33,11 +33,11 @@ internal static class StatusListValues
         }
         catch (InvalidDataException)
         {
-            return (null, Error(ErrorCodes.StatusInvalid, "The status list bitstring could not be decompressed."));
+            return (null, StatusRefusal.Invalid(ErrorReasons.ListMalformed, "The status list bitstring could not be decompressed."));
         }
         catch (OutboundFetch.TooLargeException e)
         {
-            return (null, Error(ErrorCodes.StatusInvalid, e.Message));
+            return (null, StatusRefusal.Invalid(ErrorReasons.ListMalformed, e.Message));
         }
     }
 
@@ -48,7 +48,7 @@ internal static class StatusListValues
         // credential chooses the index, and idx * bits past a long wraps round to an index inside the list.
         if (idx < 0 || idx >= (long)list.Length * 8 / bits)
         {
-            return [Error(ErrorCodes.StatusInvalid, $"Status index {idx} is outside the status list.")];
+            return [StatusRefusal.Invalid(ErrorReasons.StatusIndexOutOfRange, $"Status index {idx} is outside the status list.")];
         }
 
         // SPEC: section 4.1, blocks are packed into bytes starting at the least significant bit.

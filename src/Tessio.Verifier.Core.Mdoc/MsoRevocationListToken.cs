@@ -58,7 +58,7 @@ internal sealed record MsoRevocationListToken(
     /// <summary>
     /// The decoded token, or the reason it is not one. Never throws for anything about the bytes.
     /// </summary>
-    public static (MsoRevocationListToken? Token, string? Problem) Decode(byte[] body, RevocationListKind kind)
+    public static (MsoRevocationListToken? Token, StatusRefusal.Problem? Problem) Decode(byte[] body, RevocationListKind kind)
     {
         try
         {
@@ -66,11 +66,11 @@ internal sealed record MsoRevocationListToken(
         }
         catch (InvalidListException e)
         {
-            return (null, e.Message);
+            return (null, new(e.Reason, e.Message));
         }
         catch (Exception e) when (CborFailure.IsMalformed(e) || e is CryptographicException or ArgumentException)
         {
-            return (null, $"The MSO revocation list is not a well-formed COSE_Sign1 CWT: {e.Message}");
+            return (null, new(ErrorReasons.ListMalformed, $"The MSO revocation list is not a well-formed COSE_Sign1 CWT: {e.Message}"));
         }
     }
 
@@ -82,40 +82,40 @@ internal sealed record MsoRevocationListToken(
         var outer = new CborReader(body);
         if (outer.PeekState() != CborReaderState.Tag || outer.PeekTag() != (CborTag)CoseSign1Tag)
         {
-            throw new InvalidListException("The MSO revocation list is not a tagged COSE_Sign1 (tag 18).");
+            throw new InvalidListException(ErrorReasons.ListMalformed, "The MSO revocation list is not a tagged COSE_Sign1 (tag 18).");
         }
 
         var message = CoseSign1Verification.Decode(body, out var problem)
-            ?? throw new InvalidListException($"The MSO revocation list is not a well-formed COSE_Sign1 CWT: {problem}");
+            ?? throw new InvalidListException(ErrorReasons.ListMalformed, $"The MSO revocation list is not a well-formed COSE_Sign1 CWT: {problem}");
         var expectedType = TypeOf(kind);
 
         if (CoseSign1Verification.Algorithm(message) is not { } alg || !CoseSignerCurve.TryGet(alg, out var curve))
         {
-            throw new InvalidListException("The MSO revocation list's algorithm is not one of ES256, ES384, ES512 or ESP256.");
+            throw new InvalidListException(ErrorReasons.ListAlgorithmRefused, "The MSO revocation list's algorithm is not one of ES256, ES384, ES512 or ESP256.");
         }
 
         // A list naming a header this decoder does not process is refused (RFC 9052 section 3.1, quoted on the check).
         if (!CoseSign1Verification.CriticalHeadersUnderstood(message, UnderstoodLabels))
         {
-            throw new InvalidListException("The MSO revocation list marks a header critical that this verifier does not process.");
+            throw new InvalidListException(ErrorReasons.ListAlgorithmRefused, "The MSO revocation list marks a header critical that this verifier does not process.");
         }
 
         // SPEC: draft-ietf-oauth-status-list-20 section 5.2, "16 (type): REQUIRED" in the protected header.
         if (!message.ProtectedHeaders.TryGetValue(TypeLabel, out var type) || !IsType(type, kind))
         {
-            throw new InvalidListException($"The MSO revocation list's protected type is not '{expectedType}'.");
+            throw new InvalidListException(ErrorReasons.ListMalformed, $"The MSO revocation list's protected type is not '{expectedType}'.");
         }
 
         // SPEC: EAA-6.2.10.1-08, "the CWT shall contain the x5chain in the protected header". A copy in the
         // unprotected header as well never gets this far: the platform's decoder refuses a label in both.
         if (!message.ProtectedHeaders.TryGetValue(X5ChainLabel, out var x5chain))
         {
-            throw new InvalidListException("The MSO revocation list does not carry its x5chain in the protected header.");
+            throw new InvalidListException(ErrorReasons.ListMalformed, "The MSO revocation list does not carry its x5chain in the protected header.");
         }
 
         if (message.Content is not { } content)
         {
-            throw new InvalidListException("The MSO revocation list carries no embedded claims.");
+            throw new InvalidListException(ErrorReasons.ListMalformed, "The MSO revocation list carries no embedded claims.");
         }
 
         var chain = CoseX509.ReadValue(x5chain.EncodedValue, CborConformanceMode.Strict);
@@ -129,20 +129,20 @@ internal sealed record MsoRevocationListToken(
         using var leaf = DerCertificate.Load(leafDer.ToArray());
         if (KeyPurpose.SignatureRefusal(leaf, "MSO revocation list's signing certificate") is { } refusal)
         {
-            throw new InvalidListException(refusal);
+            throw new InvalidListException(ErrorReasons.ListSignatureInvalid, refusal);
         }
 
         using var key = leaf.GetECDsaPublicKey()
-            ?? throw new InvalidListException("The MSO revocation list's signing certificate carries no EC key.");
+            ?? throw new InvalidListException(ErrorReasons.ListSignatureInvalid, "The MSO revocation list's signing certificate carries no EC key.");
         // A key on an explicit, unnamed curve has no OID at all, and is not on the named curve either.
         if (key.ExportParameters(false).Curve.Oid?.Value != curve)
         {
-            throw new InvalidListException("The MSO revocation list's signing key is not on the curve its algorithm names.");
+            throw new InvalidListException(ErrorReasons.ListSignatureInvalid, "The MSO revocation list's signing key is not on the curve its algorithm names.");
         }
 
         if (!CoseSign1Verification.VerifyEmbedded(message, key, UnderstoodLabels))
         {
-            throw new InvalidListException("The MSO revocation list's signature does not verify.");
+            throw new InvalidListException(ErrorReasons.ListSignatureInvalid, "The MSO revocation list's signature does not verify.");
         }
     }
 
@@ -157,6 +157,12 @@ internal sealed record MsoRevocationListToken(
     }
 
 
-    /// <summary>Why the bytes are not a usable MSO revocation list; becomes the problem <see cref="Decode"/> returns.</summary>
-    internal sealed class InvalidListException(string message) : Exception(message);
+    /// <summary>
+    /// Why the bytes are not a usable MSO revocation list, with its <see cref="ErrorReasons"/> value; becomes the problem
+    /// <see cref="Decode"/> returns.
+    /// </summary>
+    internal sealed class InvalidListException(string reason, string message) : Exception(message)
+    {
+        public string Reason { get; } = reason;
+    }
 }

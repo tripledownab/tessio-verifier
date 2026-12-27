@@ -128,10 +128,14 @@ internal sealed record SessionView
             ? narrowed
             : narrowed with
             {
+                // The reason goes out with the code, but only one of the library's own (ErrorReasons): those are fixed
+                // values built from nothing presented, which is what the message, replaced here, cannot promise. Reason
+                // is a public init property, so a verifier of the integrator's own could put any text there.
                 Errors = [.. narrowed.Errors.Select(e => new VerificationError
                 {
                     Code = e.Code,
                     Message = VerifierOptions.UndisclosedErrorMessage,
+                    Reason = ErrorReasons.IsPublished(e.Reason) ? e.Reason : null,
                 })],
             };
     }
