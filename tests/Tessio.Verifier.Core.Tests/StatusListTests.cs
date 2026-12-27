@@ -96,7 +96,7 @@ public class StatusListTests
             new PresentedCredential { Format = "dc+sd-jwt", RawValue = builder.Build() }, Context());
 
         Assert.False(result.IsValid);
-        Assert.Contains(result.Errors, e => e.Code == "status_unresolvable");
+        Assert.Contains(result.Errors, e => e.Code == "status_unresolvable" && e.Reason == ErrorReasons.ListUnreachable);
     }
 
     [Fact]
@@ -110,7 +110,7 @@ public class StatusListTests
             new PresentedCredential { Format = "dc+sd-jwt", RawValue = builder.Build() }, Context());
 
         Assert.False(result.IsValid);
-        Assert.Contains(result.Errors, e => e.Code == "status_invalid");
+        Assert.Contains(result.Errors, e => e.Code == "status_invalid" && e.Reason == ErrorReasons.ListSubjectMismatch);
     }
 
     [Fact]
@@ -127,7 +127,7 @@ public class StatusListTests
             new PresentedCredential { Format = "dc+sd-jwt", RawValue = builder.Build() }, Context());
 
         Assert.False(result.IsValid);
-        Assert.Contains(result.Errors, e => e.Code == "status_invalid");
+        Assert.Contains(result.Errors, e => e.Code == "status_invalid" && e.Reason == ErrorReasons.StatusIndexOutOfRange);
     }
 
     [Fact]
@@ -141,7 +141,7 @@ public class StatusListTests
             new PresentedCredential { Format = "dc+sd-jwt", RawValue = builder.Build() }, Context());
 
         Assert.False(result.IsValid);
-        var error = Assert.Single(result.Errors, e => e.Code == "status_unresolvable");
+        var error = Assert.Single(result.Errors, e => e.Code == "status_unresolvable" && e.Reason == ErrorReasons.ListUnreachable);
         Assert.Contains("limit", error.Message, StringComparison.Ordinal);
     }
 
@@ -159,7 +159,7 @@ public class StatusListTests
             new PresentedCredential { Format = "dc+sd-jwt", RawValue = builder.Build() }, Context());
 
         Assert.False(result.IsValid);
-        var error = Assert.Single(result.Errors, e => e.Code == "status_invalid");
+        var error = Assert.Single(result.Errors, e => e.Code == "status_invalid" && e.Reason == ErrorReasons.ListMalformed);
         Assert.Contains("limit", error.Message, StringComparison.Ordinal);
     }
 
@@ -174,7 +174,7 @@ public class StatusListTests
             new PresentedCredential { Format = "dc+sd-jwt", RawValue = builder.Build() }, Context());
 
         Assert.False(result.IsValid);
-        Assert.Contains(result.Errors, e => e.Code == "status_invalid");
+        Assert.Contains(result.Errors, e => e.Code == "status_invalid" && e.Reason == ErrorReasons.ListMalformed);
     }
 
     [Fact]
@@ -189,7 +189,7 @@ public class StatusListTests
             new PresentedCredential { Format = "dc+sd-jwt", RawValue = builder.Build() }, Context());
 
         Assert.False(result.IsValid);
-        Assert.Contains(result.Errors, e => e.Code == "status_unresolvable");
+        Assert.Contains(result.Errors, e => e.Code == "status_unresolvable" && e.Reason == ErrorReasons.ListExpired);
     }
 
     // An exp outside the calendar reads as its nearer end, so far behind is expired and far ahead is not.
@@ -239,7 +239,7 @@ public class StatusListTests
             new PresentedCredential { Format = "dc+sd-jwt", RawValue = builder.Build() }, Context());
 
         Assert.False(result.IsValid);
-        Assert.Contains(result.Errors, e => e.Code == "status_invalid");
+        Assert.Contains(result.Errors, e => e.Code == "status_invalid" && e.Reason == ErrorReasons.ListChainUntrusted);
         // Refused on its identifier, before its metadata was fetched from the host the token names.
         Assert.DoesNotContain("https://someone-else.example/.well-known/jwt-vc-issuer", http.Requested);
     }
@@ -392,6 +392,7 @@ public class StatusListTests
         Assert.False(result.IsValid);
         var error = Assert.Single(result.Errors);
         Assert.Equal("status_unresolvable", error.Code);
+        Assert.Equal(ErrorReasons.ListTrustUnresolvable, error.Reason);
         Assert.Contains("trust list unreachable", error.Message, StringComparison.Ordinal);
     }
 
@@ -434,7 +435,7 @@ public class StatusListTests
         // The MESSAGE, not only the code. `status_invalid` covers typ, algorithm, sub and trust, so
         // asserting the code alone would keep passing if this token started failing for some other
         // reason and the anchoring check silently stopped running.
-        var error = Assert.Single(result.Errors, e => e.Code == "status_invalid");
+        var error = Assert.Single(result.Errors, e => e.Code == "status_invalid" && e.Reason == ErrorReasons.ListChainUntrusted);
         Assert.Contains("not trusted", error.Message, StringComparison.Ordinal);
         Assert.False(result.IsValid);
     }
@@ -482,7 +483,7 @@ public class StatusListTests
             new PresentedCredential { Format = "dc+sd-jwt", RawValue = builder.Build() }, Context());
 
         Assert.False(result.IsValid);
-        Assert.Contains(result.Errors, e => e.Code == "status_invalid" && e.Message.Contains("HTTPS", StringComparison.Ordinal));
+        Assert.Contains(result.Errors, e => e.Code == "status_invalid" && e.Reason == ErrorReasons.ListUriNotHttps && e.Message.Contains("HTTPS", StringComparison.Ordinal));
         Assert.DoesNotContain(InsecureUri, http.Requested);
     }
 
@@ -589,7 +590,7 @@ public class StatusListTests
 
         Assert.False(result.IsValid);
         // The message says the claim is MISSING, which is what an operator tells the list's issuer.
-        Assert.Contains(result.Errors, e => e.Code == "status_invalid" && e.Message.Contains("lacks the required iat", StringComparison.Ordinal));
+        Assert.Contains(result.Errors, e => e.Code == "status_invalid" && e.Reason == ErrorReasons.ListClaimMissing && e.Message.Contains("lacks the required iat", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -605,7 +606,7 @@ public class StatusListTests
             new PresentedCredential { Format = "dc+sd-jwt", RawValue = builder.Build() }, Context());
 
         Assert.False(result.IsValid);
-        Assert.Contains(result.Errors, e => e.Code == "status_unresolvable" && e.Message.Contains("not valid yet", StringComparison.Ordinal));
+        Assert.Contains(result.Errors, e => e.Code == "status_unresolvable" && e.Reason == ErrorReasons.ListNotYetValid && e.Message.Contains("not valid yet", StringComparison.Ordinal));
     }
 
     [Theory]
@@ -640,7 +641,7 @@ public class StatusListTests
             new PresentedCredential { Format = "dc+sd-jwt", RawValue = builder.Build() }, Context());
 
         Assert.False(result.IsValid);
-        Assert.Contains(result.Errors, e => e.Code == "status_invalid" && e.Message.Contains("iat", StringComparison.Ordinal));
+        Assert.Contains(result.Errors, e => e.Code == "status_invalid" && e.Reason == ErrorReasons.ListMalformed && e.Message.Contains("iat", StringComparison.Ordinal));
     }
 
     [Theory]
@@ -661,7 +662,7 @@ public class StatusListTests
             new PresentedCredential { Format = "dc+sd-jwt", RawValue = builder.Build() }, Context());
 
         Assert.False(result.IsValid);
-        Assert.Contains(result.Errors, e => e.Code == "status_invalid" && e.Message.Contains("not a number", StringComparison.Ordinal));
+        Assert.Contains(result.Errors, e => e.Code == "status_invalid" && e.Reason == ErrorReasons.ListMalformed && e.Message.Contains("not a number", StringComparison.Ordinal));
     }
 
     public static TheoryData<string> RepeatedMembers => ["bits", "status_list"];
@@ -684,7 +685,7 @@ public class StatusListTests
             new PresentedCredential { Format = "dc+sd-jwt", RawValue = builder.Build() }, Context());
 
         Assert.False(result.IsValid);
-        Assert.Contains(result.Errors, e => e.Code == "status_invalid" && e.Message.Contains("payload is not JSON", StringComparison.Ordinal));
+        Assert.Contains(result.Errors, e => e.Code == "status_invalid" && e.Reason == ErrorReasons.ListMalformed && e.Message.Contains("payload is not JSON", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -700,7 +701,7 @@ public class StatusListTests
             new PresentedCredential { Format = "dc+sd-jwt", RawValue = builder.Build() }, Context());
 
         Assert.False(result.IsValid);
-        Assert.Contains(result.Errors, e => e.Code == "status_invalid" && e.Message.Contains("payload is not JSON", StringComparison.Ordinal));
+        Assert.Contains(result.Errors, e => e.Code == "status_invalid" && e.Reason == ErrorReasons.ListMalformed && e.Message.Contains("payload is not JSON", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -718,7 +719,7 @@ public class StatusListTests
             new PresentedCredential { Format = "dc+sd-jwt", RawValue = builder.Build() }, Context());
 
         Assert.False(result.IsValid);
-        Assert.Contains(result.Errors, e => e.Code == "status_invalid" && e.Message.Contains("signature does not verify", StringComparison.Ordinal));
+        Assert.Contains(result.Errors, e => e.Code == "status_invalid" && e.Reason == ErrorReasons.ListSignatureInvalid && e.Message.Contains("signature does not verify", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -740,8 +741,63 @@ public class StatusListTests
             new PresentedCredential { Format = "dc+sd-jwt", RawValue = builder.Build() }, Context());
 
         Assert.False(result.IsValid);
-        Assert.Contains(result.Errors, e => e.Code == "status_invalid" && e.Message.Contains("not valid Unicode text", StringComparison.Ordinal));
+        Assert.Contains(result.Errors, e => e.Code == "status_invalid" && e.Reason == ErrorReasons.ListMalformed && e.Message.Contains("not valid Unicode text", StringComparison.Ordinal));
         Assert.DoesNotContain(result.Errors, e => e.Code == ErrorCodes.StructureInvalid);
+    }
+
+    [Fact]
+    public async Task AStatusListWhoseLstIsNotBase64url_IsRefusedAsMalformed()
+    {
+        using var builder = CredentialWithStatus(idx: 0);
+        var token = builder.BuildStatusListToken(StatusUri, bits: 1, statuses: [0],
+            statusList: _ => new Dictionary<string, object> { ["bits"] = 1, ["lst"] = "not*base64url" });
+        var (verifier, _) = VerifierFor(builder, token);
+
+        var result = await verifier.VerifyAsync(
+            new PresentedCredential { Format = "dc+sd-jwt", RawValue = builder.Build() }, Context());
+
+        Assert.False(result.IsValid);
+        Assert.Contains(result.Errors, e => e.Code == ErrorCodes.StatusInvalid && e.Reason == ErrorReasons.ListMalformed);
+    }
+
+    [Fact]
+    public async Task AStatusListTokenWithoutASub_IsRefusedAsMissingIt_AsTheMdocPathRefusesOne()
+    {
+        // Told apart from a sub naming another list: absent, the issuer has to add it; different, it is the wrong list.
+        using var builder = CredentialWithStatus(idx: 0);
+        var token = builder.BuildStatusListToken(StatusUri, bits: 1, statuses: [0], rewritePayloadJson: json =>
+        {
+            var payload = System.Text.Json.Nodes.JsonNode.Parse(json)!.AsObject();
+            Assert.True(payload.Remove("sub"));
+            return payload.ToJsonString();
+        });
+        var (verifier, _) = VerifierFor(builder, token);
+
+        var result = await verifier.VerifyAsync(
+            new PresentedCredential { Format = "dc+sd-jwt", RawValue = builder.Build() }, Context());
+
+        Assert.False(result.IsValid);
+        Assert.Contains(result.Errors, e => e.Code == ErrorCodes.StatusInvalid && e.Reason == ErrorReasons.ListClaimMissing);
+    }
+
+    [Fact]
+    public async Task AStatusListTokenWithoutAStatusListClaim_IsRefusedAsMissingIt()
+    {
+        // Told apart from a claim of the wrong shape below: absent, the issuer has to add it; misshapen, to fix it.
+        using var builder = CredentialWithStatus(idx: 0);
+        var token = builder.BuildStatusListToken(StatusUri, bits: 1, statuses: [0], rewritePayloadJson: json =>
+        {
+            var payload = System.Text.Json.Nodes.JsonNode.Parse(json)!.AsObject();
+            Assert.True(payload.Remove("status_list"));
+            return payload.ToJsonString();
+        });
+        var (verifier, _) = VerifierFor(builder, token);
+
+        var result = await verifier.VerifyAsync(
+            new PresentedCredential { Format = "dc+sd-jwt", RawValue = builder.Build() }, Context());
+
+        Assert.False(result.IsValid);
+        Assert.Contains(result.Errors, e => e.Code == ErrorCodes.StatusInvalid && e.Reason == ErrorReasons.ListClaimMissing);
     }
 
     public static TheoryData<string> MisshapenStatusLists => ["bits as a string", "status_list as a string"];
@@ -764,7 +820,7 @@ public class StatusListTests
             new PresentedCredential { Format = "dc+sd-jwt", RawValue = builder.Build() }, Context());
 
         Assert.False(result.IsValid);
-        Assert.Contains(result.Errors, e => e.Code == "status_invalid" && e.Message.Contains("status_list", StringComparison.Ordinal));
+        Assert.Contains(result.Errors, e => e.Code == "status_invalid" && e.Reason == ErrorReasons.ListMalformed && e.Message.Contains("status_list", StringComparison.Ordinal));
         Assert.DoesNotContain(result.Errors, e => e.Code == ErrorCodes.StructureInvalid);
     }
 

@@ -159,7 +159,7 @@ public class StatusListCacheTests
         var result = await verifier.VerifyAsync(credential, Context(), CancellationToken.None);
 
         Assert.False(result.IsValid);
-        Assert.Contains(result.Errors, e => e.Code == "status_invalid" && e.Message.Contains("ttl", StringComparison.Ordinal));
+        Assert.Contains(result.Errors, e => e.Code == "status_invalid" && e.Reason == ErrorReasons.ListMalformed && e.Message.Contains("ttl", StringComparison.Ordinal));
     }
 
     [Fact]

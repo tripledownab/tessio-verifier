@@ -92,7 +92,7 @@ internal static class MsoRevocationTrust
             {
                 if (!PathHolds(path, chain))
                 {
-                    return (Error(ErrorCodes.StatusInvalid,
+                    return (StatusRefusal.Invalid(ErrorReasons.ListChainInvalid,
                         "The MSO revocation list's x5chain is not a single valid signing path from its signer upward."), null);
                 }
             }
@@ -103,7 +103,7 @@ internal static class MsoRevocationTrust
                 using var named = DerCertificate.Load(certificate);
                 anchored = ExtendsTo(chain, named, clock)
                     ? new(null, AnchoredOnNamed(token, chain[0], named), named.RawData)
-                    : new(Error(ErrorCodes.StatusInvalid,
+                    : new(StatusRefusal.Invalid(ErrorReasons.ListChainInvalid,
                         "The MSO revocation list's chain does not anchor on the certificate its MSO reference names."), null, null);
             }
             else
@@ -117,7 +117,7 @@ internal static class MsoRevocationTrust
         }
         catch (CryptographicException e)
         {
-            return (Error(ErrorCodes.StatusInvalid, $"The MSO revocation list's certificate chain is unusable: {e.Message}"), null);
+            return (StatusRefusal.Invalid(ErrorReasons.ListChainInvalid, $"The MSO revocation list's certificate chain is unusable: {e.Message}"), null);
         }
         finally
         {
@@ -161,7 +161,7 @@ internal static class MsoRevocationTrust
         var reason = CriticalExtensions.UnprocessableBelow(chain, anchored.Anchor);
         return reason is null
             ? (null, anchored.Signer)
-            : (Error(ErrorCodes.StatusInvalid, $"The MSO revocation list's chain cannot be relied on. {reason}"),
+            : (StatusRefusal.Invalid(ErrorReasons.ListChainInvalid, $"The MSO revocation list's chain cannot be relied on. {reason}"),
                 anchored.Signer is { } signer ? signer with { Trusted = false } : null);
     }
 
@@ -191,7 +191,7 @@ internal static class MsoRevocationTrust
         // Every route below is held to the anchor the seam placed the Document Signer on, so there must be one.
         if (documentSignerTrust.TrustAnchorThumbprint is not { } anchor)
         {
-            return new(Error(ErrorCodes.StatusUnresolvable,
+            return new(StatusRefusal.Unresolvable(ErrorReasons.ListTrustUnresolvable,
                 "The trust seam names no anchor for the Document Signer, so there is nothing to hold the MSO revocation list to."), null, null);
         }
 
@@ -199,7 +199,7 @@ internal static class MsoRevocationTrust
         // That is a limit of this deployment's trust configuration, not a fault in the list.
         if (string.Equals(anchor, Convert.ToHexString(SHA256.HashData(documentSigner.RawData)), StringComparison.OrdinalIgnoreCase))
         {
-            return new(Error(ErrorCodes.StatusUnresolvable,
+            return new(StatusRefusal.Unresolvable(ErrorReasons.ListTrustUnresolvable,
                 "The trust seam anchors the Document Signer itself, so it cannot vouch for the certificate that signed it, which the MSO revocation list must anchor on."), null, null);
         }
 
@@ -227,7 +227,7 @@ internal static class MsoRevocationTrust
 
             return ExtendsTo(chain, issuer, clock)
                 ? new(null, signer, issuer.RawData)
-                : new(Error(ErrorCodes.StatusInvalid,
+                : new(StatusRefusal.Invalid(ErrorReasons.ListChainInvalid,
                     "The top of the MSO revocation list's chain was not signed by the certificate that signed the credential's Document Signer. "
                     + NoAnchorCanFixThis), null, null);
         }
@@ -237,7 +237,7 @@ internal static class MsoRevocationTrust
         // apart, so a certificate lacking one cannot be placed.
         if (!SameIssuer(chain[^1], documentSigner))
         {
-            return new(Error(ErrorCodes.StatusInvalid,
+            return new(StatusRefusal.Invalid(ErrorReasons.ListChainInvalid,
                 "The top of the MSO revocation list's chain was not issued by the credential's Document Signer's issuer, by name and authority key identifier. "
                 + CarryTheIssuer + " " + NoAnchorCanFixThis), null, null);
         }
@@ -261,7 +261,7 @@ internal static class MsoRevocationTrust
         var (trust, failure) = await TrustSeam.ResolveAsync(resolver, subject, x5c, ct).ConfigureAwait(false);
         if (failure is not null)
         {
-            return (Error(ErrorCodes.StatusUnresolvable, $"The MSO revocation list's trust could not be resolved: {failure.Message}"), null);
+            return (StatusRefusal.Unresolvable(ErrorReasons.ListTrustUnresolvable, $"The MSO revocation list's trust could not be resolved: {failure.Message}"), null);
         }
 
         // Named for the list's own signer, whichever certificate the seam was asked about: the list's chain reaches
@@ -269,7 +269,7 @@ internal static class MsoRevocationTrust
         var judged = MdocVerifier.IssuerOf(listSigner.Subject, trust);
         if (!trust.Trusted)
         {
-            return (Error(TrustSeam.RefusalCode(trust, ErrorCodes.StatusInvalid), $"The MSO revocation list's chain is not trusted: {trust.Reason}"), judged);
+            return (StatusRefusal.Of(TrustSeam.RefusalCode(trust, ErrorCodes.StatusInvalid), ErrorReasons.ListChainUntrusted, $"The MSO revocation list's chain is not trusted: {trust.Reason}"), judged);
         }
 
         var onTheSameAnchor = string.Equals(trust.TrustAnchorThumbprint, anchor, StringComparison.OrdinalIgnoreCase);
@@ -279,7 +279,7 @@ internal static class MsoRevocationTrust
         // On another anchor the seam's trust does not reach this credential, so the signer is reported untrusted.
         return onTheSameAnchor || anAnchorItself
             ? (null, SigningCertificate.Name(judged, trust, token.CertificateChain))
-            : (Error(ErrorCodes.StatusInvalid,
+            : (StatusRefusal.Invalid(ErrorReasons.ListChainInvalid,
                 "The MSO revocation list's chain anchors on a different trust anchor than the credential's Document Signer."),
                 judged with { Trusted = false });
     }
@@ -392,5 +392,4 @@ internal static class MsoRevocationTrust
             ? new X509AuthorityKeyIdentifierExtension(extension.RawData, extension.Critical).KeyIdentifier?.ToArray()
             : null;
 
-    private static VerificationError Error(string code, string message) => new() { Code = code, Message = message };
 }

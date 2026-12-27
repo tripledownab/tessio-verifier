@@ -100,7 +100,7 @@ public sealed class VerificationResultFactoryTests
     [Fact]
     public void NoLibrarySource_SetsAResultsErrors_ExceptTheFactory()
     {
-        var src = Path.Combine(RepositoryRoot(), "src");
+        var src = Path.Combine(RepositoryPaths.Root(), "src");
         // By path, not file name, so a new file that happens to share a name is not exempt. SessionView
         // replaces every message with one fixed sentence, so nothing a presenter sent survives there.
         string[] allowed =
@@ -122,15 +122,5 @@ public sealed class VerificationResultFactoryTests
         Assert.True(offenders.Count == 0,
             "These set a result's Errors directly, so their messages skip VerificationResult.Invalid's "
             + "one-line rule. Build the result with VerificationResult.Invalid instead: " + string.Join(", ", offenders));
-    }
-
-    private static string RepositoryRoot()
-    {
-        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
-        {
-            if (File.Exists(Path.Combine(dir.FullName, "Tessio.Verifier.sln"))) return dir.FullName;
-        }
-
-        throw new InvalidOperationException("Tessio.Verifier.sln not found above the test assembly.");
     }
 }

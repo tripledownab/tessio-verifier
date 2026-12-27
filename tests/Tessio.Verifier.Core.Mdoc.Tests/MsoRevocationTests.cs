@@ -44,12 +44,24 @@ public sealed partial class MsoRevocationTests : IDisposable
     private Task<VerificationResult> VerifyAsync(MdocVerifier? verifier = null) =>
         (verifier ?? Verifier()).VerifyAsync(Credential(_builder), Context(_builder));
 
-    private static string Codes(VerificationResult result) => string.Join("; ", result.Errors.Select(e => $"{e.Code}: {e.Message}"));
+    private static string Codes(VerificationResult result) => string.Join("; ", result.Errors.Select(e => $"{e.Code} ({e.Reason}): {e.Message}"));
 
-    private static void AssertRefused(VerificationResult result, string code)
+    /// <summary>
+    /// Refused with <paramref name="code"/>, carrying <paramref name="reason"/> where one is named. A status code always
+    /// carries some reason (VerificationError.Reason), so every refusal asserted here checks that much too.
+    /// </summary>
+    private static void AssertRefused(VerificationResult result, string code, string? reason = null)
     {
         Assert.False(result.IsValid);
         Assert.True(result.Errors.Any(e => e.Code == code), Codes(result));
+        if (reason is not null)
+        {
+            Assert.True(result.Errors.Any(e => e.Code == code && e.Reason == reason), Codes(result));
+        }
+        else if (code is ErrorCodes.StatusInvalid or ErrorCodes.StatusUnresolvable)
+        {
+            Assert.True(result.Errors.Any(e => e.Code == code && e.Reason is not null), Codes(result));
+        }
     }
 
     // ---- The status list mechanism ----
@@ -89,7 +101,7 @@ public sealed partial class MsoRevocationTests : IDisposable
         _builder.MsoStatus = RevocationListBuilder.StatusListReference(0, ListUri);
         _http.Serve(ListUri, _list.StatusList(ListUri, bits: 1, 0));
 
-        AssertRefused(await VerifyAsync(), ErrorCodes.StatusInvalid);
+        AssertRefused(await VerifyAsync(), ErrorCodes.StatusInvalid, ErrorReasons.ListSignatureInvalid);
     }
 
     [Fact]
@@ -107,7 +119,7 @@ public sealed partial class MsoRevocationTests : IDisposable
         _builder.MsoStatus = RevocationListBuilder.StatusListReference(64, ListUri);
         _http.Serve(ListUri, _list.StatusList(ListUri, bits: 1, 0, 0, 0));
 
-        AssertRefused(await VerifyAsync(), ErrorCodes.StatusInvalid);
+        AssertRefused(await VerifyAsync(), ErrorCodes.StatusInvalid, ErrorReasons.StatusIndexOutOfRange);
     }
 
     [Theory]
@@ -118,7 +130,7 @@ public sealed partial class MsoRevocationTests : IDisposable
         _builder.MsoStatus = RevocationListBuilder.StatusListReference(idx, ListUri);
         _http.Serve(ListUri, _list.StatusList(ListUri, bits: 8, 0, 0));
 
-        AssertRefused(await VerifyAsync(), ErrorCodes.StatusInvalid);
+        AssertRefused(await VerifyAsync(), ErrorCodes.StatusInvalid, ErrorReasons.StatusIndexOutOfRange);
     }
 
     // ---- The identifier list mechanism ----
@@ -163,7 +175,7 @@ public sealed partial class MsoRevocationTests : IDisposable
         _builder.MsoStatus = RevocationListBuilder.IdentifierListReference(OurId, ListUri);
         _http.Serve(ListUri, _list.IdentifierList(ListUri, [0x09]));
 
-        AssertRefused(await VerifyAsync(), ErrorCodes.StatusInvalid);
+        AssertRefused(await VerifyAsync(), ErrorCodes.StatusInvalid, ErrorReasons.ListMalformed);
     }
 
     // ---- When nothing is fetched ----
@@ -205,7 +217,7 @@ public sealed partial class MsoRevocationTests : IDisposable
     {
         _builder.MsoStatus = RevocationListBuilder.StatusListReference(0, "http://issuer.example/lists/1");
 
-        AssertRefused(await VerifyAsync(), ErrorCodes.StatusInvalid);
+        AssertRefused(await VerifyAsync(), ErrorCodes.StatusInvalid, ErrorReasons.ListUriNotHttps);
         Assert.Empty(_http.Requested);
     }
 
@@ -214,7 +226,7 @@ public sealed partial class MsoRevocationTests : IDisposable
     {
         _builder.MsoStatus = RevocationListBuilder.StatusListReference(0, ListUri);
 
-        AssertRefused(await VerifyAsync(), ErrorCodes.StatusUnresolvable);
+        AssertRefused(await VerifyAsync(), ErrorCodes.StatusUnresolvable, ErrorReasons.ListUnreachable);
     }
 
     [Fact]
@@ -223,7 +235,7 @@ public sealed partial class MsoRevocationTests : IDisposable
         _builder.MsoStatus = RevocationListBuilder.StatusListReference(0, ListUri);
         _http.Serve(ListUri, new byte[(4 << 20) + 1]);
 
-        AssertRefused(await VerifyAsync(), ErrorCodes.StatusUnresolvable);
+        AssertRefused(await VerifyAsync(), ErrorCodes.StatusUnresolvable, ErrorReasons.ListUnreachable);
     }
 
     [Theory]
@@ -234,7 +246,7 @@ public sealed partial class MsoRevocationTests : IDisposable
     {
         _builder.MsoStatus = status;
 
-        AssertRefused(await VerifyAsync(), ErrorCodes.StatusInvalid);
+        AssertRefused(await VerifyAsync(), ErrorCodes.StatusInvalid, ErrorReasons.StatusReferenceInvalid);
         Assert.Empty(_http.Requested);
     }
 
@@ -258,7 +270,7 @@ public sealed partial class MsoRevocationTests : IDisposable
         _builder.MsoStatus = RevocationListBuilder.StatusListReference(0, ListUri);
         _http.Serve(ListUri, _list.StatusList(ListUri, bits: 1, 0));
 
-        AssertRefused(await VerifyAsync(), ErrorCodes.StatusInvalid);
+        AssertRefused(await VerifyAsync(), ErrorCodes.StatusInvalid, ErrorReasons.ListChainInvalid);
     }
 
     [Fact]
@@ -354,7 +366,7 @@ public sealed partial class MsoRevocationTests : IDisposable
         _builder.MsoStatus = RevocationListBuilder.StatusListReference(0, ListUri);
         _http.Serve(ListUri, list.StatusList(ListUri, bits: 1, 0));
 
-        AssertRefused(await VerifyAsync(), ErrorCodes.StatusInvalid);
+        AssertRefused(await VerifyAsync(), ErrorCodes.StatusInvalid, ErrorReasons.ListSignatureInvalid);
     }
 
     [Theory]
@@ -374,8 +386,23 @@ public sealed partial class MsoRevocationTests : IDisposable
         }
         else
         {
-            AssertRefused(result, ErrorCodes.StatusInvalid);
+            AssertRefused(result, ErrorCodes.StatusInvalid, ErrorReasons.ListAlgorithmRefused);
         }
+    }
+
+    [Theory]
+    [InlineData(1e300, "out-of-range date")]
+    [InlineData("tomorrow", "date that is not a number")]
+    public async Task AnExpiryThatIsNotAUsableDate_IsRefusedAsMalformed(object exp, string message)
+    {
+        _list.ExpiresAtRaw = exp;
+        _builder.MsoStatus = RevocationListBuilder.StatusListReference(0, ListUri);
+        _http.Serve(ListUri, _list.StatusList(ListUri, bits: 1, 0));
+
+        var result = await VerifyAsync();
+
+        AssertRefused(result, ErrorCodes.StatusInvalid, ErrorReasons.ListMalformed);
+        Assert.Contains(result.Errors, e => e.Message.Contains(message, StringComparison.Ordinal));
     }
 
     [Fact]
@@ -385,7 +412,7 @@ public sealed partial class MsoRevocationTests : IDisposable
         _builder.MsoStatus = RevocationListBuilder.StatusListReference(0, ListUri);
         _http.Serve(ListUri, _list.StatusList(ListUri, bits: 1, 0));
 
-        AssertRefused(await VerifyAsync(), ErrorCodes.StatusUnresolvable);
+        AssertRefused(await VerifyAsync(), ErrorCodes.StatusUnresolvable, ErrorReasons.ListNotYetValid);
     }
 
     [Fact]
@@ -397,7 +424,7 @@ public sealed partial class MsoRevocationTests : IDisposable
 
         var result = await VerifyAsync();
 
-        AssertRefused(result, ErrorCodes.StatusInvalid);
+        AssertRefused(result, ErrorCodes.StatusInvalid, ErrorReasons.ListMalformed);
         Assert.Contains(result.Errors, e => e.Message.Contains("no embedded claims", StringComparison.Ordinal));
     }
 
@@ -408,7 +435,7 @@ public sealed partial class MsoRevocationTests : IDisposable
         _builder.MsoStatus = RevocationListBuilder.StatusListReference(0, ListUri);
         _http.Serve(ListUri, _list.StatusList(ListUri, bits: 1, 0));
 
-        AssertRefused(await VerifyAsync(), ErrorCodes.StatusUnresolvable);
+        AssertRefused(await VerifyAsync(), ErrorCodes.StatusUnresolvable, ErrorReasons.ListExpired);
     }
 
     [Fact]
@@ -463,7 +490,7 @@ public sealed partial class MsoRevocationTests : IDisposable
         var result = await VerifyAsync();
 
         Assert.False(result.IsValid);
-        Assert.True(result.Errors.Any(e => e.Code == ErrorCodes.StatusInvalid && e.Message == message), Codes(result));
+        Assert.True(result.Errors.Any(e => e.Code == ErrorCodes.StatusInvalid && e.Reason == ErrorReasons.ListClaimMissing && e.Message == message), Codes(result));
     }
 
     [Fact]
@@ -473,7 +500,7 @@ public sealed partial class MsoRevocationTests : IDisposable
         _builder.MsoStatus = RevocationListBuilder.StatusListReference(0, ListUri);
         _http.Serve(ListUri, _list.StatusList(ListUri, bits: 1, 0));
 
-        AssertRefused(await VerifyAsync(), ErrorCodes.StatusInvalid);
+        AssertRefused(await VerifyAsync(), ErrorCodes.StatusInvalid, ErrorReasons.ListSubjectMismatch);
     }
 
     [Fact]
@@ -483,7 +510,7 @@ public sealed partial class MsoRevocationTests : IDisposable
         _builder.MsoStatus = RevocationListBuilder.IdentifierListReference(OurId, ListUri);
         _http.Serve(ListUri, _list.IdentifierList(ListUri, [0x09]));
 
-        AssertRefused(await VerifyAsync(), ErrorCodes.StatusInvalid);
+        AssertRefused(await VerifyAsync(), ErrorCodes.StatusInvalid, ErrorReasons.ListMalformed);
     }
 
     [Fact]
@@ -493,7 +520,7 @@ public sealed partial class MsoRevocationTests : IDisposable
         _builder.MsoStatus = RevocationListBuilder.StatusListReference(0, ListUri);
         _http.Serve(ListUri, _list.StatusList(ListUri, bits: 1, 0));
 
-        AssertRefused(await VerifyAsync(), ErrorCodes.StatusInvalid);
+        AssertRefused(await VerifyAsync(), ErrorCodes.StatusInvalid, ErrorReasons.ListMalformed);
     }
 
     [Fact]
@@ -504,7 +531,7 @@ public sealed partial class MsoRevocationTests : IDisposable
         _builder.MsoStatus = RevocationListBuilder.StatusListReference(0, ListUri);
         _http.Serve(ListUri, _list.StatusList(ListUri, bits: 1, 0));
 
-        AssertRefused(await VerifyAsync(), ErrorCodes.StatusInvalid);
+        AssertRefused(await VerifyAsync(), ErrorCodes.StatusInvalid, ErrorReasons.ListSignatureInvalid);
     }
 
     [Theory]
@@ -518,7 +545,7 @@ public sealed partial class MsoRevocationTests : IDisposable
         _builder.MsoStatus = RevocationListBuilder.StatusListReference(0, ListUri);
         _http.Serve(ListUri, body);
 
-        AssertRefused(await VerifyAsync(), ErrorCodes.StatusInvalid);
+        AssertRefused(await VerifyAsync(), ErrorCodes.StatusInvalid, ErrorReasons.ListMalformed);
     }
 
     [Theory]

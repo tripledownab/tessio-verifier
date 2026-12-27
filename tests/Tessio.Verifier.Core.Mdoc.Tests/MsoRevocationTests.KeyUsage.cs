@@ -34,7 +34,7 @@ public sealed partial class MsoRevocationTests
             return;
         }
 
-        AssertRefused(result, ErrorCodes.StatusInvalid);
+        AssertRefused(result, ErrorCodes.StatusInvalid, ErrorReasons.ListSignatureInvalid);
         Assert.Contains(result.Errors, e => e.Message.Contains("neither digitalSignature nor nonRepudiation", StringComparison.Ordinal));
     }
 }
