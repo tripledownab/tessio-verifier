@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Security.Cryptography.X509Certificates;
 
 namespace Tessio.Verifier.Trust.Tests;
 
@@ -207,10 +208,32 @@ public sealed class CrlFailureTests : CrlTestBase
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => checker.CheckAsync(subject, _ca, wait.Token));
         }
 
-        // The fetch runs to its own timeout and its failure is remembered, so the next check asks nothing.
-        await Task.Delay(FetchTimeout + TimeSpan.FromMilliseconds(500));
+        // The fetch runs to its own timeout and its failure is remembered, so the next check asks nothing. A
+        // check whose wait is already over answers from a remembered failure and otherwise starts nothing, so it
+        // shows when the failure is in without asking the server. A fixed pause raced a slow runner.
+        var remembered = Stopwatch.StartNew();
+        while (!await AnswersFromMemory(checker, subject))
+        {
+            Assert.True(remembered.Elapsed < FetchTimeout + TimeSpan.FromSeconds(10), "the fetch's failure was never remembered");
+            await Task.Delay(50);
+        }
+
         Assert.Equal(CrlAnswer.Unknown, (await checker.CheckAsync(subject, _ca, default)).Answer);
         Assert.Single(_server.Requested);
+    }
+
+    // Whether a check that cannot wait answers, which it does only from what an earlier fetch left behind.
+    private async Task<bool> AnswersFromMemory(CrlChecker checker, X509Certificate2 subject)
+    {
+        try
+        {
+            await checker.CheckAsync(subject, _ca, new CancellationToken(canceled: true));
+            return true;
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
+        }
     }
 
     [Fact]
