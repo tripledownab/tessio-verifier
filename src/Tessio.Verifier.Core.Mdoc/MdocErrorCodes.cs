@@ -74,4 +74,15 @@ public static class MdocErrorCodes
 
     /// <summary>A zero knowledge presentation's proof does not verify.</summary>
     public const string ZkProofInvalid = "mdoc_zk_proof_invalid";
+
+    private static readonly HashSet<string> Published = PublishedConstants.Of(typeof(MdocErrorCodes));
+
+    /// <summary>
+    /// Whether <paramref name="code"/> is a code an mdoc result can carry: one this class publishes or any of
+    /// <see cref="ErrorCodes"/>, because the mdoc verifier also emits shared codes this class does not repeat, such as
+    /// <see cref="ErrorCodes.CredentialRevoked"/> and <see cref="ErrorCodes.StatusInvalid"/>. So this one check covers
+    /// both packages' codes.
+    /// </summary>
+    public static bool IsPublished(string? code) =>
+        code is not null && (Published.Contains(code) || ErrorCodes.IsPublished(code));
 }

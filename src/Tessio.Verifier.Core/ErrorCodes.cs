@@ -97,4 +97,26 @@ public static class ErrorCodes
     /// the ASP.NET Core package's wallet response verifier.
     /// </summary>
     public const string RequestExpired = "request_expired";
+
+    /// <summary>
+    /// The wallet's response could not be read: malformed, undecryptable or not in the response mode asked for.
+    /// Emitted by the ASP.NET Core package's wallet response verifier.
+    /// </summary>
+    public const string ResponseInvalid = "response_invalid";
+
+    /// <summary>
+    /// The wallet's response was read but carried no credential to verify. Emitted by the ASP.NET Core package's
+    /// wallet response verifier.
+    /// </summary>
+    public const string NoCredentials = "no_credentials";
+
+    private static readonly HashSet<string> Published = PublishedConstants.Of(typeof(ErrorCodes));
+
+    /// <summary>
+    /// Whether <paramref name="code"/> is one of the values this class publishes. <see cref="VerificationError.Code"/>
+    /// is an init property anyone can set, so code that stores or shows a code as carrying nothing presented checks it
+    /// here first, as <see cref="ErrorReasons.IsPublished"/> does for a reason. The mdoc package's own codes are
+    /// published by <c>MdocErrorCodes.IsPublished</c>.
+    /// </summary>
+    public static bool IsPublished(string? code) => code is not null && Published.Contains(code);
 }

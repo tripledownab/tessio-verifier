@@ -68,12 +68,7 @@ public static class ErrorReasons
     /// <summary>The credential's index lies outside the list.</summary>
     public const string StatusIndexOutOfRange = "status_index_out_of_range";
 
-    // Every value above, read from the constants themselves so a reason added there is published without a second edit.
-    private static readonly HashSet<string> Published = typeof(ErrorReasons)
-        .GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static)
-        .Where(f => f.IsLiteral && f.FieldType == typeof(string))
-        .Select(f => (string)f.GetRawConstantValue()!)
-        .ToHashSet(StringComparer.Ordinal);
+    private static readonly HashSet<string> Published = PublishedConstants.Of(typeof(ErrorReasons));
 
     /// <summary>
     /// Whether <paramref name="reason"/> is one of the values this class publishes. <see cref="VerificationError.Reason"/>
