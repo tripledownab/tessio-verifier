@@ -114,7 +114,7 @@ public sealed partial class WalletResponseVerifier : IWalletResponseVerifier
         });
 
     /// <summary>A response this verifier could not read: malformed, undecryptable or not in the mode asked for.</summary>
-    private static VerificationResult ResponseInvalid(string message) => Invalid("response_invalid", message);
+    private static VerificationResult ResponseInvalid(string message) => Invalid(ErrorCodes.ResponseInvalid, message);
 
     private static VerificationResult Invalid(string code, string message) =>
         VerificationResult.Invalid(new VerificationError { Code = code, Message = message });
@@ -292,7 +292,7 @@ public sealed partial class WalletResponseVerifier : IWalletResponseVerifier
         {
             return VerificationResult.Invalid(new VerificationError
             {
-                Code = "no_credentials",
+                Code = ErrorCodes.NoCredentials,
                 Message = "The wallet response contained no credentials to verify.",
             });
         }
